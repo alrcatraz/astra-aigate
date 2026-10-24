@@ -3,6 +3,201 @@
 All notable changes to **astra-aigate** are documented here.
 Version line continues from the OmniRoute seed (v3.8.50).
 
+## [0.6.3] — React Compiler ruleset at zero, high advisories cleared (2026-10-24)
+
+The React Compiler rule family (eslint-plugin-react-hooks 7.1.x) reported 196 findings on a
+tree that had not changed a line to earn them. This release pays that debt down to zero and
+clears every dependency advisory that has an upstream fix.
+
+### Changed
+
+- **Zero findings under the React Compiler ruleset** (196 → 0), file by file: mount loads
+  deferred a tick, defaults and countdowns derived instead of set from effects, declarations
+  moved below their callers, refs passed explicitly where the compiler cannot see them.
+  Behaviour is preserved; the ordering of the first paint after an effect-triggering change
+  moves into a microtask or the render phase.
+- `.nvmrc` / `.node-version` now pin 26.7.0, matching the image and every CI job.
+
+### Fixed
+
+- **Seven CLI cards declared their derived key as a self-reference** (`const activeApiKeyId =
+activeApiKeyId || …`), which passed eslint and failed the dashboard typecheck.
+- **OAuth modal: a stale macrotask reset cancelled a fresh flow** when a timer advanced
+  between the reset being scheduled and the flow starting; those resets are microtasks now.
+- **The memory edit form hydrated from an object reference**, so a parent re-render could
+  re-hydrate and overwrite what the user had typed; it is keyed by the record now.
+- **A comment naming a fleet host and its private domain** was removed from the public tree.
+- **Migration runs retry on SQLITE_BUSY** (bounded, with backoff). The intermittent
+  "no such table: model_intelligence" in CI was a migration run losing a write lock and
+  being dropped by the error path; the retry removes the window. Surfacing a persistent
+  failure to `awaitDbMigrations()` was attempted and reverted: callers rely on that promise
+  never throwing, and changing it broke instance-close semantics.
+
+### Security
+
+- zod 4.6.7, undici 8.12.3, express 5.3.0, body-parser 2.4.0 (our override was pinning the
+  vulnerable version), an `@ai-sdk/provider-utils` undici override, promptfoo 0.125.0 and the
+  plugin workspace's zod. `npm audit`: **0 critical**, 7 high remaining, all inside
+  promptfoo's own tree with no upstream fix.
+
+### CI
+
+- `node-dist` no longer claims to make the dist the runtime inside container jobs: the
+  GuixSD image's profile resets `PATH`, and `guix shell` replaces `LD_LIBRARY_PATH`, so a
+  nodejs.org build cannot load `libatomic` there (exit 127). Container jobs use the image's
+  node; the provenance check asserts that per mode.
+- actions/cache v6, scorecard-action 2.5.0, codecov-action 7.1.1, codeql-action 4.39.0.
+- dependabot targets `development` for every ecosystem.
+
+## [0.6.2] — Async-correctness sweep, test-suite repair (2026-10-21)
+
+The async-DB migration (SQLite singleton → `getAsyncDb()` adapter, PG support)
+left call sites that consumed Promises as if they were values. Because a
+Promise is always truthy, those bugs failed silently: reads returned nothing,
+writes were skipped, and guards short-circuited in the permissive direction.
+This release closes that class across `src/`, `open-sse/` and the API routes,
+and repairs the test suite that had accumulated around it.
+
+### Fixed
+
+- **Kimi founding-friend badge and card accent restored**: the consistency pass in
+  `42c08e59` deleted the chip, its render site, the `isKimiPartner` local and the
+  brand-blue accent branch while leaving the explanatory comments orphaned and
+  `isKimiPartnerProviderId`/`KIMI_BRAND_COLOR` exported and documented as this
+  component's only consumers — the signature of an accidental deletion.
+- **Request-log detail no longer blanks on structured errors**: `errorText.toLowerCase()`
+  ran on the raw `error`, so an `{ code, message }` payload threw during render
+  (#7845) even though the same component already formats that shape for display
+  further down.
+- **Unawaited async reads and writes** (the dominant defect class): API routes
+  and DB wrappers that called an `async` helper bare. Highest-impact instances:
+  - `/api/db-backups/exportAll` threw `writeFileSync(undefined)` (destructuring
+    a Promise yielded no rows), so the full-backup export was unusable;
+    `src/lib/db/backup.ts` also swallowed every settings read into its own
+    `catch`, silently reverting retention to defaults.
+  - `GET /api/cache/entries` answered 200 with an empty body — the semantic
+    cache list/delete helpers are async and were not awaited.
+  - Provider quota limits never fell back to banked reset credits: the stale
+    path read the previous cache entry without awaiting it.
+  - Proxy assignment, param-filter and gamification writes were fire-and-forget,
+    so a caller reading the row back immediately saw nothing.
+  - The provider-plugin manifest treated an unreadable exposure store as "hide
+    everything" and silently stripped every service model; it now behaves like
+    "no row configured" (expose), matching the documented default.
+- **Cold-cache config skips** (`open-sse/translator/index.ts`,
+  `src/lib/db/paramFilters.ts`): `bumpCacheGeneration()` cleared the in-memory
+  cache while the synchronous hot path read it, so the first request after a
+  write used no resolved capabilities and no stored filters. Both now await the
+  real resolver and re-warm immediately.
+- **Thinking budget serialized as a Promise** (`open-sse/services/thinkingBudget.ts`,
+  `open-sse/translator/request/openai-to-gemini.ts`): `getDefaultThinkingBudget()`
+  became async at three call sites that still used it bare, so
+  `thinkingConfig.thinkingBudget` carried a Promise (truthy) instead of a
+  number, and the medium-effort mapping produced `NaN`. The three
+  `openai-to-gemini` golden snapshots had been regenerated while the bug was
+  live and contained `"thinkingBudget": {}`; they are regenerated against the
+  fixed code (real cap 24576).
+- **Reasoning cache expiry compared TEXT against INTEGER**
+  (`src/lib/db/reasoningCache.ts`): SQLite's type ordering made every expired
+  row look live. Expiry is now normalised in JS, keeping the query
+  driver-agnostic for PG.
+- **PG-mode SQL** (`open-sse/services/*`, compression stats): `instr()` is
+  MySQL/SQLite-flavoured — `strpos()` is now selected per driver, and the
+  compression statistics path avoids SQLite-only constructs.
+- **Session account affinity** (`src/lib/db/*`) is fully async across the
+  stack, and the core ↔ healthCheck import cycle is broken so the deferred
+  startup barrier can be awaited.
+- **Request headers** (`open-sse/utils/*`): the renamed `X-AI-Gate-*` headers
+  are recognised alongside the legacy `x-omniroute-*` names, including the
+  no-cache bypass header that the semantic cache had stopped honouring.
+- **UI**: `bailian-coding-plan` now exposes the base-URL field when adding a
+  connection (same #7447 gap as kimi/moonshot — the preset points at the
+  international host and CN-console keys are rejected there); the six
+  home-page quick-start links carry `prefetch={false}` like the sidebar, so
+  production Next no longer prefetches the whole dashboard on first paint.
+- **i18n**: Vietnamese locale completed (56 missing keys), four orphan keys
+  removed across 41 locale files, nine broken ICU escapes repaired in `vi.json`;
+  zh-CN/zh-TW copy uses the canonical term 提供者.
+- **Packaging**: `npm pack --json` output is parsed robustly (npm 12 keyed
+  payload, lifecycle-polluted stdout, flat file array) and the packed CLI bin is
+  resolved from `package.json` instead of a hardcoded name.
+- **Dead code / structure**: 79 unreachable modules removed; 40 files that knip
+  misjudged restored; oversized modules split behind the file-size gate (db core,
+  api-manager page, executors, dashboard tabs) and the extracted helpers
+  re-exported from `localDb`.
+- **Secrets scanning**: the public Firefly balance key is de-literalized from
+  scanned comments; `.gitignore` root anchors restored six swallowed API routes.
+
+### Tests
+
+- Unit suite: ~90 files repaired — await barriers, migration-before-read
+  ordering, `resetDbInstanceDrained` cache invalidation, and stale rebrand or
+  label expectations (OmniRoute → AI Gate, sidebar group rework). Two cases that
+  asserted on pending Promises were made to validate for real: the Vietnamese
+  placeholder/ICU-parse guards (`flatMap(async …)` without `Promise.all`) and
+  `getObsidianConfig` (`"connected" in <Promise>` is always false-yet-passing).
+- E2E: delete now confirmed in the in-app `ConfirmModal` (not `window.confirm`),
+  sidebar `Combos` locator disambiguated after the group rework, landing-page
+  title follows the rebrand, and the "no stack traces" guard matches a real V8
+  frame instead of the prose sequence `" at /"` (the page payload legitimately
+  contains "…endpoint at /api/v1/chat/completions"). The Bailian case resolves
+  the modal's real two-step shape: it opens as "Add Connection · Alibaba Token
+  Plan" with a "Which region are you using?" chooser and no inputs at all, and
+  only after a region is picked does the same dialog become "Add Alibaba Token
+  Plan API Key" with Name/API Key/Validation Model/Priority/Base URL. It also has
+  no `aria-label`, so the accessible name is derived from a heading that changes
+  between those states — keying the locator on it is what kept the case red. The
+  spec now addresses the dialog role, tolerates an entry point that already shows
+  the form, and reports the dialogs on the page with their labels and text on
+  timeout instead of a bare "element(s) not found".
+- Vitest UI: five files had been silently red because the job never reached a
+  verdict in CI (cancelled at its timeout every run). The test doubles for
+  `next-intl` handed out a fresh translation closure on every call; components
+  that keep `t` in a `useCallback`/`useEffect` dependency then re-fired their
+  effect every render and `act()` never settled — 26 cases failed as bare 5s
+  timeouts while a neighbouring case whose data never resolved passed (that
+  inversion is the fingerprint). The mocks now memoise per namespace and
+  resolve real English copy from `src/i18n/messages/en.json`; three further files
+  mount inside `NextIntlClientProvider` because the components read copy through
+  i18n and the tests rendered them bare; eight `act(async …)` calls were missing
+  `await`, so assertions read the pre-click attribute. `runtime-page-client` was
+  the same defect but worse: its first `await act(root.render())` never settled
+  at all, so the file ran indefinitely and vitest could not even report its own
+  test timeout — that hang, not the suite size, is what kept the CI UI job from
+  ever producing a verdict (the file now finishes in 4.4s).
+- Vitest UI suite is green end to end: `tests/unit/ui` 196 files / 1041 tests, and
+  the MCP/autoCombo project 35 files, with no unhandled errors — several files had
+  detached live React roots without unmounting, which surfaced _after_ the file
+  finished as `ReferenceError: window is not defined` from react-dom's scheduler
+  and failed the whole run while every case passed.
+- Integration: the `POST /cert` 404 case supplies a sudo password so it tests
+  the missing-certificate path rather than the runner's sudo configuration.
+- Quality ratchets tightened (i18n UI coverage 75.5 → 99, file-size ceilings to
+  binary integers, vuln baseline rebaselined with CVE-variance justification,
+  bundle size 6762 → 7667) and inherited upstream OmniRoute checks adapted to
+  this fork.
+
+### Build & CI
+
+- `fumadocs-mdx` is pinned to 15.2.0: 15.4.x imports the `fumadocs-core/server`
+  subpath, which `fumadocs-core` no longer exports (checked against the registry
+  for both the resolved 16.13.0 and the declared floor), so the build could not
+  compile. A caret range cannot express this — `^15.0.7` re-resolves to 15.4.6.
+- `vite` is declared explicitly. It is a peer of `vitest`, and `.npmrc` disables
+  peer auto-install on purpose (`legacy-peer-deps=true`), so `npm ci` could not
+  resolve it and the Vitest job died at startup with `Cannot find package 'vite'`.
+- The `bun-dist` action records the 1.4.2 `bun-linux-x64.zip` digest from the
+  release's `SHASUMS256.txt`; the action refuses to fetch a release without one.
+- The lockfile stays on the public registry: regenerating it through a local
+  mirror wrote 31 `resolved` URLs that CI's `EALLOWREMOTE` guard rejects, which
+  failed every job that installs. Digests were re-verified against the tarballs.
+- `upload-artifact` now includes hidden files so the ESLint JSON report from
+  `.artifacts/` actually uploads; without it the quality gate silently re-ran
+  ESLint over a tree carrying build output and reported warnings that do not
+  exist in a clean checkout.
+- Job ceilings raised where `npm ci` (measured 9–10.5 min) had eaten the budget:
+  Bun 10 → 25, Vitest 15 → 30, Integration 15 → 30, Unit 25 → 40 minutes.
+
 ## [0.6.1] — PG-mode async guards + gamification upsert fix (2026-08-22)
 
 Bug-fix release, both fixes landed in the self-hosted **PostgreSQL** run mode:
