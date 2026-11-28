@@ -256,6 +256,10 @@ import {
 } from "./chatCore/upstreamTimeouts.ts";
 import { getModelNormalizeToolCallId, getModelPreserveOpenAIDeveloperRole } from "@/lib/localDb";
 import { getProviderCredentials, extractSessionAffinityKey } from "@/sse/services/auth";
+import {
+  calibratedPromptTokenEstimate,
+  recordSessionPromptTokens,
+} from "../services/compression/sessionTokenCalibration.ts";
 import { deleteSessionAccountAffinity } from "@/lib/db/sessionAccountAffinity";
 import { getCacheControlSettings } from "@/lib/cacheControlSettings";
 import { guardrailRegistry } from "@/lib/guardrails";
@@ -1096,8 +1100,12 @@ export async function handleChatCore({
   // further down — see #8378 (context limit resolved by the combo was silently
   // discarded because it only existed inside this `if` block).
   let contextLimit = await getTokenLimit(provider, effectiveModel);
+  const calibrationSessionKey = extractSessionAffinityKey(body, clientRawRequest?.headers);
   if (body && Array.isArray(allMessages) && allMessages.length > 0) {
-    let estimatedTokens = estimateTokens(allMessages);
+    let estimatedTokens = calibratedPromptTokenEstimate(
+      calibrationSessionKey,
+      estimateTokens(allMessages)
+    ).tokens;
     const compressionSettingsResult = await resolveCompressionSettings(log);
     const compressionSettings: CompressionConfig | null = compressionSettingsResult.settings;
     // #8034 — operator-named model/endpoint exclusions bypass the whole pipeline, exactly
@@ -1375,7 +1383,10 @@ export async function handleChatCore({
               cavemanOutputModeApplied = true;
               cavemanOutputModeIntensity =
                 outputStyleResult.appliedStyles?.map((s) => `${s.id}:${s.level}`).join(",") ?? null;
-              estimatedTokens = estimateTokens(body?.messages ?? body?.input ?? []);
+              estimatedTokens = calibratedPromptTokenEstimate(
+                calibrationSessionKey,
+                estimateTokens(body?.messages ?? body?.input ?? [])
+              ).tokens;
               log?.debug?.("COMPRESSION", "Output styles applied");
             } else if (
               outputStyleResult.skippedReason &&
@@ -4247,6 +4258,12 @@ export async function handleChatCore({
     const usage = extractUsageFromResponse(responseBody, provider);
     if (usage && typeof usage === "object") {
       attachCompressionUsageReceiptAfterAnalytics(usage as Record<string, unknown>, "provider");
+      // Measured-feedback calibration: the provider's real prompt-token count
+      // becomes the adaptive budget's estimate for this session's next turn.
+      const measuredPromptTokens = (usage as Record<string, unknown>).prompt_tokens;
+      if (typeof measuredPromptTokens === "number" && measuredPromptTokens > 0) {
+        recordSessionPromptTokens(calibrationSessionKey, measuredPromptTokens);
+      }
       // Track Gemini token consumption for TPM rate-limit pre-check
       if (provider === "gemini") {
         const promptTokens =
@@ -4797,6 +4814,10 @@ export async function handleChatCore({
     // Track cache token metrics for streaming responses
     if (streamUsage && typeof streamUsage === "object") {
       attachCompressionUsageReceiptAfterAnalytics(streamUsage as Record<string, unknown>, "stream");
+      const measuredStreamPromptTokens = (streamUsage as Record<string, unknown>).prompt_tokens;
+      if (typeof measuredStreamPromptTokens === "number" && measuredStreamPromptTokens > 0) {
+        recordSessionPromptTokens(calibrationSessionKey, measuredStreamPromptTokens);
+      }
       // Track Gemini token consumption for TPM rate-limit pre-check
       if (provider === "gemini") {
         const promptTokens =

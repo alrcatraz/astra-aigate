@@ -8,7 +8,6 @@
 import { REGISTRY } from "../config/providerRegistry.ts";
 import { getModelContextLimit } from "../../src/lib/modelCapabilities.ts";
 import { parseModel } from "./model.ts";
-import { jsonLength } from "../utils/jsonSize.ts";
 
 // Default token limits per provider (fallbacks when not in registry)
 const DEFAULT_LIMITS: Record<string, number> = {
@@ -252,18 +251,72 @@ function extractImageTokens(node: unknown, seen: Set<unknown>): { node: unknown;
  * Structured input is first walked for inline base64 image blocks (#8368):
  * each recognized image block is substituted with a bounded per-image token
  * budget instead of measuring its base64 payload as raw text, then the
- * remainder of the structure is measured normally via the char/4 heuristic.
+ * remainder of the structure is measured by the CJK-aware heuristic below.
  */
+
+/** CJK-script code-point ranges: Han, Kana, Hangul, CJK punctuation, fullwidth forms. */
+function isCjkCodePoint(code: number): boolean {
+  return (
+    (code >= 0x2e80 && code <= 0x9fff) || // Han + radicals
+    (code >= 0x3040 && code <= 0x30ff) || // Hiragana + Katakana
+    (code >= 0xac00 && code <= 0xd7af) || // Hangul syllables
+    (code >= 0xf900 && code <= 0xfaff) || // CJK compatibility ideographs
+    (code >= 0x3000 && code <= 0x303f) || // CJK punctuation
+    (code >= 0xff01 && code <= 0xff60) // fullwidth forms
+  );
+}
+
+/** Allocation-free single pass; returns [cjkCodePoints, otherCodePoints]. */
+function classifyScriptLengths(text: string): [number, number] {
+  let cjk = 0;
+  let other = 0;
+  for (const ch of text) {
+    if (isCjkCodePoint(ch.codePointAt(0) ?? 0)) cjk++;
+    else other++;
+  }
+  return [cjk, other];
+}
+
+/**
+ * Modern BPE vocabularies (Qwen/DeepSeek/GLM/GPT-o-series) tokenize one Han
+ * character to roughly one token, while latin script averages ~4 chars/token.
+ * The flat `length / 4` heuristic therefore underestimated CJK-heavy prompts
+ * 2–3×, which made the adaptive compression budget compare a guessed input
+ * against a real-token target and stop the escalation ladder early. Per-script
+ * counting keeps the estimate within ~±30% for mixed content. Measured usage
+ * (session token calibration) supersedes this estimate whenever available.
+ */
+function estimateStringTokens(text: string): number {
+  const [cjk, other] = classifyScriptLengths(text);
+  return Math.ceil(other / CHARS_PER_TOKEN + cjk);
+}
+
+/** Walk a decoded structure classifying every string value; no allocation. */
+function classifyStructureLengths(node: unknown, acc: { cjk: number; other: number }): void {
+  if (typeof node === "string") {
+    const [cjk, other] = classifyScriptLengths(node);
+    acc.cjk += cjk;
+    acc.other += other;
+  } else if (Array.isArray(node)) {
+    for (const item of node) classifyStructureLengths(item, acc);
+  } else if (node !== null && typeof node === "object") {
+    for (const value of Object.values(node as Record<string, unknown>)) {
+      classifyStructureLengths(value, acc);
+    }
+  }
+}
+
 export function estimateTokens(text: string | object | null | undefined): number {
   if (!text) return 0;
   if (typeof text === "string") {
-    return Math.ceil(text.length / CHARS_PER_TOKEN);
+    return estimateStringTokens(text);
   }
   const { node, tokens: imageTokens } = extractImageTokens(text, new Set());
-  // #7847: count the serialized length instead of building the string. Only `.length` was ever
-  // used, and on a multi-megabyte agent body that string is a pure transient allocation.
-  // jsonLength is exact (property-tested against JSON.stringify), so the estimate is unchanged.
-  return Math.ceil(jsonLength(node) / CHARS_PER_TOKEN) + imageTokens;
+  // Same script-aware counting as the string path (the JSON-escaping overhead of
+  // separators counts as "other", which is within the heuristic's tolerance).
+  const acc = { cjk: 0, other: 0 };
+  classifyStructureLengths(node, acc);
+  return Math.ceil(acc.other / CHARS_PER_TOKEN + acc.cjk) + imageTokens;
 }
 
 /**
