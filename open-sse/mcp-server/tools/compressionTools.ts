@@ -352,7 +352,7 @@ export async function handleCcrRetrieveTool(
     await logToolCall("omniroute_ccr_retrieve", args, output, Date.now() - start, true);
     return output;
   }
-  const queried = handleCcrRetrieve(args, principal);
+  const queried = await handleCcrRetrieve(args, principal);
   const refreshedMetadata = inspectCcrBlock(args.hash, principal) ?? metadata;
   const output =
     "content" in queried

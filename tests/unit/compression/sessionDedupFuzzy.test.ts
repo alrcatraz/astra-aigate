@@ -16,9 +16,11 @@ test("fuzzy enabled: a near-duplicate message becomes a recoverable CCR marker",
     messages: [
       { role: "user", content: A },
       { role: "user", content: Aprime },
+      { role: "assistant", content: "acknowledged" },
     ],
+    tools: [{ type: "function", function: { name: "omniroute_ccr_retrieve" } }],
   };
-  const res = await sessionDedupEngine.apply(body, {
+  const res = sessionDedupEngine.apply(body, {
     stepConfig: { fuzzy: { enabled: true } },
     principalId: "p1",
   });
@@ -27,7 +29,7 @@ test("fuzzy enabled: a near-duplicate message becomes a recoverable CCR marker",
   assert.equal(msgs[0].content, A); // first occurrence intact
   assert.match(msgs[1].content, /^\[CCR retrieve hash=[0-9a-f]{24} chars=\d+\]$/);
   const hash = msgs[1].content.match(/hash=([0-9a-f]{24})/)![1];
-  assert.equal(retrieveBlock(hash, "p1"), Aprime); // recoverable
+  assert.equal(await retrieveBlock(hash, "p1"), Aprime); // recoverable
 });
 
 test("fuzzy ABSENT: byte-identical legacy (near-dup untouched, only exact dedup runs)", async () => {
@@ -36,9 +38,10 @@ test("fuzzy ABSENT: byte-identical legacy (near-dup untouched, only exact dedup 
     messages: [
       { role: "user", content: A },
       { role: "user", content: Aprime },
+      { role: "assistant", content: "acknowledged" },
     ],
   };
-  const res = await sessionDedupEngine.apply(body, { stepConfig: {}, principalId: "p1" });
+  const res = sessionDedupEngine.apply(body, { stepConfig: {}, principalId: "p1" });
   // no exact-identical blocks here → no-op
   assert.equal(res.compressed, false);
 });
@@ -53,16 +56,17 @@ test("fuzzy enabled but below threshold → untouched", async () => {
         content:
           "completely unrelated content with no shared three word windows whatsoever here ok",
       },
+      { role: "assistant", content: "acknowledged" },
     ],
   };
-  const res = await sessionDedupEngine.apply(body, {
+  const res = sessionDedupEngine.apply(body, {
     stepConfig: { fuzzy: { enabled: true, minJaccard: 0.85 } },
     principalId: "p1",
   });
   assert.equal(res.compressed, false);
 });
 
-test("config schema advertises the fuzzy toggle + validateConfig accepts a fuzzy block", () => {
+test("config schema advertises the fuzzy toggle + validateConfig accepts a fuzzy block", async () => {
   const schema = sessionDedupEngine.getConfigSchema();
   assert.ok(schema.some((f) => f.key === "fuzzy"));
   assert.equal(sessionDedupEngine.validateConfig({ fuzzy: { enabled: true } }).valid, true);
@@ -75,13 +79,55 @@ test("fuzzy as a bare boolean true also fires (schema advertises type:boolean)",
     messages: [
       { role: "user", content: A },
       { role: "user", content: Aprime },
+      { role: "assistant", content: "acknowledged" },
     ],
+    tools: [{ type: "function", function: { name: "omniroute_ccr_retrieve" } }],
   };
-  const res = await sessionDedupEngine.apply(body, {
-    stepConfig: { fuzzy: true },
+  const res = sessionDedupEngine.apply(body, { stepConfig: { fuzzy: true }, principalId: "p1" });
+  assert.equal(res.compressed, true);
+  const msgs = res.body.messages as Array<{ content: string }>;
+  assert.match(msgs[1].content, /^\[CCR retrieve hash=[0-9a-f]{24} chars=\d+\]$/);
+});
+
+// The fuzzy pass stores the near-duplicate in the CCR store and replaces the
+// message with a [CCR retrieve] marker. A caller that does not advertise
+// omniroute_ccr_retrieve has no way to expand that marker, so the replacement
+// strands the text. Fuzzy must skip entirely for them; exact dedup
+// (the [dedup:ref] marker, which the model resolves by looking back) is
+// unaffected because it does not need a tool.
+test("fuzzy enabled but caller has no retrieve tool: near-duplicate stays verbatim", async () => {
+  resetCcrStore();
+  const body = {
+    messages: [
+      { role: "user", content: A },
+      { role: "user", content: Aprime },
+      { role: "assistant", content: "acknowledged" },
+    ],
+    tools: [{ type: "function", function: { name: "get_weather" } }],
+  };
+  const res = sessionDedupEngine.apply(body, {
+    stepConfig: { fuzzy: { enabled: true } },
     principalId: "p1",
   });
-  assert.equal(res.compressed, true);
+  const msgs = res.body.messages as Array<{ content: string }>;
+  assert.equal(msgs[1].content, Aprime, "near-duplicate must not become a CCR marker");
+  assert.equal(res.compressed, false, "nothing else to compress in this fixture");
+});
+
+test("fuzzy enabled and caller advertises the retrieve tool: marker still written", async () => {
+  resetCcrStore();
+  const body = {
+    messages: [
+      { role: "user", content: A },
+      { role: "user", content: Aprime },
+      { role: "assistant", content: "acknowledged" },
+    ],
+    tools: [{ type: "function", function: { name: "omniroute_ccr_retrieve" } }],
+  };
+  const res = sessionDedupEngine.apply(body, {
+    stepConfig: { fuzzy: { enabled: true } },
+    principalId: "p1",
+  });
   const msgs = res.body.messages as Array<{ content: string }>;
   assert.match(msgs[1].content, /^\[CCR retrieve hash=[0-9a-f]{24} chars=\d+\]$/);
 });

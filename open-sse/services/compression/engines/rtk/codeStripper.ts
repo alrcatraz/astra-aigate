@@ -1,4 +1,4 @@
-import { nativeRequire } from "@/lib/module-require";
+import { createRequire } from "node:module";
 // Type-only import: erased at build time, so it never forces the `typescript`
 // package to be present at runtime. The value handle is resolved lazily below.
 import type * as TypeScriptApi from "typescript";
@@ -16,7 +16,7 @@ let loadTypeScriptModule: () => TypeScriptModule | null = defaultLoadTypeScriptM
 
 function defaultLoadTypeScriptModule(): TypeScriptModule | null {
   try {
-    const requireFromHere = nativeRequire;
+    const requireFromHere = createRequire(import.meta.url);
     return requireFromHere("typescript") as TypeScriptModule;
   } catch {
     return null;

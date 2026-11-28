@@ -1,10 +1,28 @@
-import { describe, it, beforeEach } from "node:test";
+import { describe, it, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "omniroute-ccr-mcp-"));
+
+// `resolveCcrPrincipal` dá precedência a `resolveMcpCallerApiKeyId()`, que cai em
+// `OMNIROUTE_API_KEY`/`ROUTER_API_KEY` no transporte stdio. Estes testes gravam blocos
+// com um principal LITERAL ("tenant-a") e leem pelos handlers MCP: com a env presente no
+// shell, o handler resolve um principal diferente e todo bloco vira "not found" — red
+// fantasma que não reproduz no CI, onde a env não existe. A precondição era implícita;
+// aqui ela passa a ser declarada. Mesmo idioma de api-key-lifecycle e cli-remote-mode.
+const ORIGINAL_OMNIROUTE_API_KEY = process.env.OMNIROUTE_API_KEY;
+const ORIGINAL_ROUTER_API_KEY = process.env.ROUTER_API_KEY;
+delete process.env.OMNIROUTE_API_KEY;
+delete process.env.ROUTER_API_KEY;
+
+after(() => {
+  if (ORIGINAL_OMNIROUTE_API_KEY === undefined) delete process.env.OMNIROUTE_API_KEY;
+  else process.env.OMNIROUTE_API_KEY = ORIGINAL_OMNIROUTE_API_KEY;
+  if (ORIGINAL_ROUTER_API_KEY === undefined) delete process.env.ROUTER_API_KEY;
+  else process.env.ROUTER_API_KEY = ORIGINAL_ROUTER_API_KEY;
+});
 
 const ccr = await import("../../../open-sse/services/compression/engines/ccr/index.ts");
 const tools = await import("../../../open-sse/mcp-server/tools/compressionTools.ts");
@@ -21,7 +39,7 @@ const writeExtra = {
 describe("CCR in-memory store contract", () => {
   beforeEach(() => ccr.resetCcrStore());
 
-  it("stores metadata, references, pagination, deletion, and caller-scoped stats", () => {
+  it("stores metadata, references, pagination, deletion, and caller-scoped stats", async () => {
     const first = ccr.tryStoreBlock("first\nblock", "tenant-a", {
       contentType: "text/markdown",
       source: "mcp",
@@ -56,7 +74,7 @@ describe("CCR in-memory store contract", () => {
     assert.equal(ccr.inspectCcrBlock(first.hash, "tenant-a", 2_000), null);
   });
 
-  it("expires entries deterministically and counts expiration eviction", () => {
+  it("expires entries deterministically and counts expiration eviction", async () => {
     const stored = ccr.tryStoreBlock("expires", "tenant-a", { ttlSeconds: 60, now: 1_000 });
     assert.equal(stored.stored, true);
     if (!stored.stored) return;
@@ -65,7 +83,7 @@ describe("CCR in-memory store contract", () => {
     assert.equal(ccr.getCcrStoreStats("tenant-a", 61_000).lifecycle.expiredEvictions, 1);
   });
 
-  it("expires only the requested entry on hot-path reads", () => {
+  it("expires only the requested entry on hot-path reads", async () => {
     const expired = ccr.tryStoreBlock("expired", "tenant-a", { ttlSeconds: 60, now: 1_000 });
     const active = ccr.tryStoreBlock("active", "tenant-b", { ttlSeconds: 120, now: 1_000 });
     assert.equal(expired.stored, true);
@@ -78,14 +96,14 @@ describe("CCR in-memory store contract", () => {
     assert.equal(ccr.getCcrStoreStats("tenant-a", 61_000).lifecycle.expiredEvictions, 1);
   });
 
-  it("rejects blocks above the UTF-8 byte limit", () => {
+  it("rejects blocks above the UTF-8 byte limit", async () => {
     const result = ccr.tryStoreBlock("ü".repeat(ccr.MAX_CCR_BLOCK_BYTES), "tenant-a");
     assert.deepEqual(result.stored, false);
     if (!result.stored) assert.equal(result.reason, "block_too_large");
     assert.equal(ccr.getCcrStoreStats("tenant-a").lifecycle.rejectedStores, 1);
   });
 
-  it("evicts least-recently-used owner entries to enforce the principal byte budget", () => {
+  it("evicts least-recently-used owner entries to enforce the principal byte budget", async () => {
     const hashes: string[] = [];
     for (let i = 0; i < 9; i++) {
       const prefix = `${i}:`;
@@ -101,7 +119,7 @@ describe("CCR in-memory store contract", () => {
     assert.ok(stats.lifecycle.capacityEvictions >= 1);
   });
 
-  it("releases principal byte budget when an entry is deleted", () => {
+  it("releases principal byte budget when an entry is deleted", async () => {
     const content = "x".repeat(ccr.MAX_CCR_BLOCK_BYTES);
     const stored = ccr.tryStoreBlock(content, "tenant-a", { now: 1 });
     assert.equal(stored.stored, true);
@@ -111,7 +129,7 @@ describe("CCR in-memory store contract", () => {
     assert.equal(ccr.getCcrStoreStats("tenant-a", 1).bytes, 0);
   });
 
-  it("keeps all read, list, inspect, delete, and stats operations principal-isolated", () => {
+  it("keeps all read, list, inspect, delete, and stats operations principal-isolated", async () => {
     const result = ccr.tryStoreBlock("tenant-a secret", "tenant-a", { source: "mcp" });
     assert.equal(result.stored, true);
     if (!result.stored) return;
@@ -132,7 +150,7 @@ describe("CCR in-memory store contract", () => {
 describe("CCR MCP contracts and handlers", () => {
   beforeEach(() => ccr.resetCcrStore());
 
-  it("registers all six tools canonically with least-privilege scopes", () => {
+  it("registers all six tools canonically with least-privilege scopes", async () => {
     const expected = {
       omniroute_ccr_store: ["write:compression"],
       omniroute_ccr_retrieve: ["read:compression"],
@@ -148,12 +166,20 @@ describe("CCR MCP contracts and handlers", () => {
     }
   });
 
-  it("validates the MCP store limit in UTF-8 bytes instead of JavaScript characters", () => {
+  it("validates the MCP store limit in UTF-8 bytes instead of JavaScript characters", async () => {
     const multibyte = "ü".repeat(ccr.MAX_CCR_BLOCK_BYTES / 2 + 1);
     assert.equal(schemas.ccrStoreInput.safeParse({ content: multibyte }).success, false);
     const result = ccr.tryStoreBlock(multibyte, "tenant-a", { source: "mcp" });
     assert.equal(result.stored, false);
     if (!result.stored) assert.equal(result.reason, "block_too_large");
+  });
+
+  it("propagates store rejection reasons without changing the MCP result shape", async () => {
+    const result = await tools.handleCcrStoreTool(
+      { content: "x".repeat(ccr.MAX_CCR_BLOCK_BYTES + 1), contentType: "text/plain" },
+      writeExtra
+    );
+    assert.deepEqual(result, { stored: false, reason: "block_too_large" });
   });
 
   it("stores through MCP and exposes metadata without content in inspect/list", async () => {
@@ -176,7 +202,7 @@ describe("CCR MCP contracts and handlers", () => {
     });
   });
 
-  it("does not include content in the CCR store audit input", () => {
+  it("does not include content in the CCR store audit input", async () => {
     const secret = "never-persist-this-content";
     const auditInput = tools.buildCcrStoreAuditInput({
       content: secret,

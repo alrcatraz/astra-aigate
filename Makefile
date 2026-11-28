@@ -35,3 +35,15 @@ dev: ## dev server
 .PHONY: clean
 clean: ## remove build artefacts
 	rm -rf .build dist .eslintcache .next
+
+.PHONY: typecheck-core
+typecheck-core: ## core TypeScript typecheck
+	npm run typecheck:core
+
+.PHONY: check-compression
+check-compression: ## compression budget gate
+	npm run check:compression-budget
+
+.PHONY: test-compression
+test-compression: ## compression unit suite (targeted)
+	node --max-old-space-size=8192 --import tsx/esm --import ./open-sse/utils/setupPolyfill.ts --import ./tests/_setup/isolateDataDir.ts --test --test-concurrency=8 "tests/unit/compression/*.test.ts"

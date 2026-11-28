@@ -2,7 +2,7 @@
  * Cache Control Policy
  *
  * Determines when to preserve client-side prompt caching headers (cache_control)
- * vs. applying AI Gate's own caching strategy.
+ * vs. applying OmniRoute's own caching strategy.
  *
  * Client-side caching (e.g., Claude Code) is preserved when:
  * 1. Client is Claude Code or similar caching-aware client
@@ -20,6 +20,12 @@ import type { RoutingStrategyValue } from "../../src/shared/constants/routingStr
  * Cache control preservation modes
  */
 export type CacheControlMode = "auto" | "always" | "never";
+export type GeminiPromptCacheMode = "off" | "implicit";
+
+/** Antigravity Gemini implicit caching is an operator opt-in: anything but "implicit" is off. */
+export function normalizeGeminiPromptCacheMode(value: unknown): GeminiPromptCacheMode {
+  return value === "implicit" ? "implicit" : "off";
+}
 
 /**
  * Cache control settings from the database
@@ -100,6 +106,10 @@ const CACHING_PROVIDERS = new Set([
   "openai",
   "codex",
   "azure",
+  // Mistral caches the longest matching prefix automatically (64-token blocks, cached
+  // tokens billed at 10%) and `prompt_cache_key` raises the hit chance. It rejects
+  // explicit cache_control markers, so it stays out of OPENAI_FORMAT_CACHE_CONTROL_PROVIDERS.
+  "mistral",
   // #2069 — DashScope's OpenAI-compatible endpoints (Alibaba Model Studio and
   // Qwen Cloud pay-as-you-go, upstream "alicode"/"alicode-intl") natively honor
   // `cache_control: {type:"ephemeral"}` breakpoints. Without these entries
@@ -109,6 +119,9 @@ const CACHING_PROVIDERS = new Set([
   "alibaba",
   "alibaba-cn",
   "qwen-cloud",
+  // Bedrock Converse caches only at explicit `cachePoint` blocks, which the Bedrock
+  // executor builds from the client's cache_control markers.
+  "bedrock",
 ]);
 
 /**
@@ -131,7 +144,33 @@ const OPENAI_FORMAT_CACHE_CONTROL_PROVIDERS = new Set([
   "qwen-cloud",
   // #3088 — Xiaomi MiMo honors OpenAI-format cache_control breakpoints.
   "xiaomi-mimo",
+  // The Bedrock executor turns these markers into Converse `cachePoint` blocks.
+  "bedrock",
 ]);
+
+/** Providers whose cache is populated from the longest matching prefix without
+ * an explicit `cache_control` breakpoint. This is deliberately narrower than
+ * CACHING_PROVIDERS, which also includes explicit-breakpoint providers. */
+const AUTOMATIC_PREFIX_CACHING_PROVIDERS = new Set(["openai", "codex", "azure", "mistral"]);
+
+// #18787: these provider lanes contain both caching and non-caching upstream models.
+// Enable the implicit-cache guard only for a verified model, or a per-connection
+// explicit automatic-cache override; otherwise avoid suppressing useful compression.
+// `opencode` is the routing alias; chatCore sees its `opencode-zen` registry id.
+const OPENCODE_LANES = new Set(["opencode", "opencode-zen", "opencode-go"]);
+// `deepseek-flash` is the Go registry's alias of DeepSeek V4.1 Flash.
+const OPENCODE_PREFIX_CACHED_MODEL = /^deepseek-(?:v4\.1-)?flash(?:[-:.][a-z0-9]+)*$/;
+
+export function isOpenCodeLane(provider: string | null | undefined): boolean {
+  return !!provider && OPENCODE_LANES.has(provider.toLowerCase());
+}
+
+/** Restrict OpenCode's cache-aligned lane to models verified to use automatic prefixes. */
+function isOpenCodeCacheableModel(provider: string, model?: string | null): boolean {
+  if (!isOpenCodeLane(provider) || !model) return false;
+  const modelId = model.toLowerCase().split("/").filter(Boolean).at(-1) ?? "";
+  return OPENCODE_PREFIX_CACHED_MODEL.test(modelId);
+}
 
 /**
  * Per-connection override for cache behavior, resolved from the connection's
@@ -171,18 +210,53 @@ export function resolveConnectionCacheOverride(
 }
 
 /**
+ * OpenRouter serves every vendor's models under one provider id, so the model family decides.
+ * Only `anthropic/*` documents Anthropic-style `cache_control` breakpoints on its OpenAI-style
+ * chat endpoint (4 explicit breakpoints at most). Every other family stays stripped: strict
+ * upstreams behind OpenRouter reject unknown part fields (#16384), and google/* or qwen/* have
+ * no capture of their own yet.
+ */
+function isOpenRouterAnthropicModel(providerId: string, model?: string | null): boolean {
+  return providerId === "openrouter" && !!model && model.toLowerCase().startsWith("anthropic/");
+}
+
+/**
  * Whether `cache_control` markers should be PASSED THROUGH the OpenAI-format
  * translation for this provider (vs. stripped). Used to gate the request-side
  * passthrough so generic / implicit-cache OpenAI providers keep getting cleaned.
  */
 export function providerHonorsOpenAIFormatCacheControl(
   provider: string | null | undefined,
-  connectionCacheOverride?: ConnectionCacheOverride | null
+  connectionCacheOverride?: ConnectionCacheOverride | null,
+  model?: string | null
 ): boolean {
   if (connectionCacheOverride?.cacheControlPassthrough === "openai-format") return true;
   if (connectionCacheOverride?.cacheControlPassthrough === "strip") return false;
   if (!provider) return false;
-  return OPENAI_FORMAT_CACHE_CONTROL_PROVIDERS.has(provider.toLowerCase());
+  const providerId = provider.toLowerCase();
+  return (
+    OPENAI_FORMAT_CACHE_CONTROL_PROVIDERS.has(providerId) ||
+    isOpenRouterAnthropicModel(providerId, model)
+  );
+}
+
+/**
+ * Providers that accept OpenAI's explicit prompt-caching field
+ * `prompt_cache_breakpoint` on content parts (GPT-5.6+ explicit mode). Kept
+ * separate from OPENAI_FORMAT_CACHE_CONTROL_PROVIDERS: that set is about
+ * Anthropic-style `cache_control`, which openai/openrouter must not receive,
+ * and strict OpenAI-compatible upstreams reject unknown part fields (#16384).
+ */
+const OPENAI_PROMPT_CACHE_BREAKPOINT_PROVIDERS = new Set(["openai", "openrouter"]);
+
+/**
+ * Whether `prompt_cache_breakpoint` on content parts is forwarded to `provider`
+ * on the OpenAI-format passthrough. Not gated on caching-aware client detection:
+ * a client that sends the field opted into explicit caching on purpose.
+ */
+export function providerAcceptsPromptCacheBreakpoint(provider: string | null | undefined): boolean {
+  if (!provider) return false;
+  return OPENAI_PROMPT_CACHE_BREAKPOINT_PROVIDERS.has(provider.toLowerCase());
 }
 
 /**
@@ -201,6 +275,26 @@ export function isClaudeCodeClient(userAgent: string | null | undefined): boolea
   return false;
 }
 
+/** Recognize the Claude protocol regardless of casing. */
+function isClaudeTargetFormat(targetFormat?: string | null): boolean {
+  return targetFormat?.toLowerCase() === "claude";
+}
+
+/** Antigravity's implicit policy covers Gemini models, not its Claude/GPT lanes. */
+export function isAntigravityGeminiCacheTarget(
+  provider: string | null | undefined,
+  model?: string | null
+): boolean {
+  const providerId = provider?.toLowerCase();
+  return (
+    (providerId === "antigravity" || providerId === "agy") &&
+    String(model ?? "")
+      .toLowerCase()
+      .split("/")
+      .some((segment) => segment.startsWith("gemini-"))
+  );
+}
+
 /**
  * Check if a provider supports prompt caching
  * Supports caching if:
@@ -210,16 +304,78 @@ export function isClaudeCodeClient(userAgent: string | null | undefined): boolea
 export function providerSupportsCaching(
   provider: string | null | undefined,
   targetFormat?: string | null,
-  connectionCacheOverride?: ConnectionCacheOverride | null
+  connectionCacheOverride?: ConnectionCacheOverride | null,
+  model?: string | null
 ): boolean {
+  if (!provider) return false;
+  const providerId = provider.toLowerCase();
+  if (providerId === "antigravity" || providerId === "agy") {
+    // Antigravity carries Gemini, Claude, and GPT models. Only Gemini models
+    // are in this release's implicit-cache scope.
+    if (!isAntigravityGeminiCacheTarget(providerId, model)) return false;
+    if (typeof connectionCacheOverride?.supportsPromptCaching === "boolean") {
+      return connectionCacheOverride.supportsPromptCaching;
+    }
+    return true;
+  }
   if (typeof connectionCacheOverride?.supportsPromptCaching === "boolean") {
     return connectionCacheOverride.supportsPromptCaching;
   }
+  // Vertex is a mixed-format provider. Only its Anthropic Claude path accepts
+  // cache_control; Gemini and OpenAI-format partner models use other mechanisms.
+  if (providerId === "vertex" || providerId === "vertex-partner") {
+    return isClaudeTargetFormat(targetFormat);
+  }
+  if (isOpenCodeCacheableModel(providerId, model)) return true;
+  if (isOpenRouterAnthropicModel(providerId, model)) return true;
+  if (CACHING_PROVIDERS.has(providerId)) return true;
+  // All Claude-protocol providers support prompt caching.
+  return isClaudeTargetFormat(targetFormat);
+}
+
+function allowsAutomaticPrefixCaching(override?: ConnectionCacheOverride | null): boolean {
+  const passthrough = override?.cacheControlPassthrough;
+  return (
+    override?.supportsPromptCaching !== false &&
+    passthrough !== "openai-format" &&
+    passthrough !== "claude-format"
+  );
+}
+
+/** Whether a marker-free request can still participate in the provider cache.
+ * A custom connection must declare marker stripping to opt into this stronger
+ * semantic; `supportsPromptCaching` alone does not say how caching is requested. */
+export function providerUsesAutomaticPrefixCaching(
+  provider: string | null | undefined,
+  connectionCacheOverride?: ConnectionCacheOverride | null,
+  model?: string | null,
+  geminiPromptCacheMode?: GeminiPromptCacheMode | null
+): boolean {
+  if (!allowsAutomaticPrefixCaching(connectionCacheOverride)) return false;
+  // Opting into implicit Gemini caching makes the cacheable prefix worth protecting during
+  // compression. With the mode off, an Antigravity request keeps the generic rules below.
+  if (
+    isAntigravityGeminiCacheTarget(provider, model) &&
+    normalizeGeminiPromptCacheMode(geminiPromptCacheMode) === "implicit"
+  ) {
+    return true;
+  }
+  if (
+    connectionCacheOverride?.supportsPromptCaching === true &&
+    connectionCacheOverride.cacheControlPassthrough === "strip"
+  ) {
+    return true;
+  }
   if (!provider) return false;
-  if (CACHING_PROVIDERS.has(provider.toLowerCase())) return true;
-  // All Claude-protocol providers support prompt caching
-  if (targetFormat === "claude") return true;
-  return false;
+  const providerId = provider.toLowerCase();
+  if (isOpenCodeLane(providerId)) {
+    // OpenCode uses implicit prefixes unless a marker passthrough format was selected.
+    return (
+      connectionCacheOverride?.supportsPromptCaching === true ||
+      isOpenCodeCacheableModel(providerId, model)
+    );
+  }
+  return AUTOMATIC_PREFIX_CACHING_PROVIDERS.has(providerId);
 }
 
 /**
@@ -238,7 +394,7 @@ export function isDeterministicStrategy(
  * Auto mode preserves for every caching-aware client talking to a
  * caching-capable provider — regardless of combo membership or routing
  * strategy. The old gate (combos only preserved on "deterministic"
- * strategies) forced AI Gate to strip the client's markers and re-derive
+ * strategies) forced OmniRoute to strip the client's markers and re-derive
  * breakpoints per request; the re-derived positions are not stable
  * turn-over-turn, which thrashed the provider prompt cache (observed in
  * production as ~200k cache_write tokens per turn on quota-share combos).
@@ -253,12 +409,13 @@ export function isDeterministicStrategy(
  *   callers/telemetry; no longer gates preservation)
  * @param targetProvider - The target provider for the request
  * @param settings - Cache control settings from database (optional)
- * @returns true if cache_control should be preserved, false if AI Gate should manage it
+ * @returns true if cache_control should be preserved, false if OmniRoute should manage it
  */
 export function shouldPreserveCacheControl({
   userAgent,
   targetProvider,
   targetFormat,
+  targetModel,
   settings,
   connectionCacheOverride,
 }: {
@@ -267,6 +424,7 @@ export function shouldPreserveCacheControl({
   comboStrategy?: RoutingStrategyValue | null;
   targetProvider: string | null | undefined;
   targetFormat?: string | null;
+  targetModel?: string | null;
   settings?: CacheControlSettings;
   connectionCacheOverride?: ConnectionCacheOverride | null;
 }): boolean {
@@ -284,7 +442,12 @@ export function shouldPreserveCacheControl({
   }
 
   // …talking to a provider that supports prompt caching.
-  return providerSupportsCaching(targetProvider, targetFormat, connectionCacheOverride);
+  return providerSupportsCaching(
+    targetProvider,
+    targetFormat,
+    connectionCacheOverride,
+    targetModel
+  );
 }
 
 /**
