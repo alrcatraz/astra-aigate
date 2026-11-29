@@ -87,3 +87,36 @@ test("clamps negative tokens-saved to 0", async () => {
   const rows = await waitForRows("ccs-neg", 1);
   assert.equal(rows[0].saved, 0);
 });
+
+// #3955 regression: an automatic-prefix-cache provider (OpenAI) sends NO cache_control
+// markers, yet the upstream still caches the longest matching prefix. The estimated-hit
+// flag must reflect cache ELIGIBILITY (isCachingProvider), not the literal marker presence,
+// or it records 0 for exactly the providers the cache-aware guard protects.
+test("records estimated_cache_hit for an automatic-prefix provider without cache_control", async () => {
+  recordCompressionCacheStats({
+    compressionInputBody: { messages: [{ role: "user", content: "long recurring system prompt" }] },
+    provider: "openai",
+    targetFormat: "openai",
+    effectiveModel: "gpt-5-codex",
+    mode: "standard",
+    stats: { originalTokens: 400, compressedTokens: 120 },
+  });
+  const deadline = Date.now() + 3000;
+  let row: { hit: number; cc: number } | null = null;
+  while (Date.now() < deadline) {
+    const r = coreDb
+      .getDbInstance()
+      .prepare(
+        "SELECT estimated_cache_hit AS hit, cache_control_present AS cc FROM compression_cache_stats WHERE provider = 'openai'"
+      )
+      .all() as Array<{ hit: number; cc: number }>;
+    if (r.length >= 1) {
+      row = r[0];
+      break;
+    }
+    await new Promise((res) => setTimeout(res, 25));
+  }
+  assert.ok(row, "expected a recorded openai row");
+  assert.equal(row.hit, 1, "automatic-prefix provider must record estimated_cache_hit=1");
+  assert.equal(row.cc, 0, "no cache_control marker present, so cache_control_present stays 0");
+});

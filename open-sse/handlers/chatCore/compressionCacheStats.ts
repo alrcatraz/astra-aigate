@@ -41,7 +41,13 @@ export function recordCompressionCacheStats(args: {
         model: args.effectiveModel ?? "",
         compressionMode: args.mode,
         cacheControlPresent: cacheContext.hasCacheControl,
-        estimatedCacheHit: cacheContext.hasCacheControl && cacheContext.isCachingProvider,
+        // #3955 — automatic-prefix-cache providers (OpenAI/Codex/Azure/mistral/
+        // opencode-flash) carry NO explicit cache_control markers, yet the upstream still
+        // caches the longest matching prefix. Gating on hasCacheControl recorded 0 for
+        // exactly the providers the cache-aware guard protects, so the estimated hit was
+        // never observable. Mirror getCacheAwareStrategy: isCachingProvider alone is the
+        // cache-eligibility signal (it already honours connection supportsPromptCaching).
+        estimatedCacheHit: cacheContext.isCachingProvider,
         tokensSavedCompression,
         tokensSavedCaching: 0,
         netSavings: tokensSavedCompression,
