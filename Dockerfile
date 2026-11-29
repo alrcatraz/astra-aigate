@@ -113,6 +113,7 @@ RUN --mount=type=cache,id=npm-cache,target=/root/.npm \
       && node /usr/local/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js rebuild) \
   && node -e "require('better-sqlite3')(':memory:').close()" \
   && node node_modules/tls-client-node/scripts/postinstall.js \
+  && (test -n "$(ls -A node_modules/tls-client-node/bin 2>/dev/null)" || (for f in vendor/tls-client-linux-ubuntu-amd64-*.so; do test -f "$f" && install -D -m755 "$f" "node_modules/tls-client-node/bin/$(basename "$f")" && break; done)) \
   && (test -n "$(ls -A node_modules/tls-client-node/bin 2>/dev/null)" \
       || (echo "tls-client-node native binary missing after postinstall — GitHub API fetch likely rate-limited or failed (#7802)" >&2 && exit 1))
 
