@@ -107,6 +107,11 @@ RUN test -f package-lock.json \
 # in production (TlsClientUnavailableError, #7802). Run it explicitly here so
 # a broken/rate-limited fetch fails the BUILD loudly instead of shipping a
 # broken image.
+# #7802 - the tls-client fallback below reads vendor/, but the full tree only
+# arrives at COPY . ./ (after this RUN). Inject vendor/ into the build context
+# here so an offline / rate-limited fetch can still install the native binary.
+COPY vendor/ ./vendor/
+
 RUN --mount=type=cache,id=npm-cache,target=/root/.npm \
   npm ci --no-audit --no-fund --legacy-peer-deps --ignore-scripts \
   && (cd node_modules/better-sqlite3 \
