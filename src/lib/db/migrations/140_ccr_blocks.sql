@@ -26,3 +26,23 @@ CREATE TABLE IF NOT EXISTS ccr_blocks (
 );
 
 CREATE INDEX IF NOT EXISTS ccr_blocks_expires_at_idx ON ccr_blocks (expires_at);
+
+-- 140 also promotes the compression_combos table from the async lazy
+-- ensureCompressionComboTables() runtime create to a deterministic migration —
+-- tests (compression-combos-db) and restore paths issue SYNC queries against it
+-- before any async module call has run.
+CREATE TABLE IF NOT EXISTS compression_combos (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT,
+  pipeline TEXT NOT NULL,
+  language_packs TEXT,
+  output_mode INTEGER,
+  output_mode_intensity TEXT,
+  output_styles TEXT,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS compression_combos_is_default_idx ON compression_combos (is_default);

@@ -17,7 +17,7 @@ const ORIGINAL_ROUTER_API_KEY = process.env.ROUTER_API_KEY;
 delete process.env.OMNIROUTE_API_KEY;
 delete process.env.ROUTER_API_KEY;
 
-after(() => {
+after(async () => {
   if (ORIGINAL_OMNIROUTE_API_KEY === undefined) delete process.env.OMNIROUTE_API_KEY;
   else process.env.OMNIROUTE_API_KEY = ORIGINAL_OMNIROUTE_API_KEY;
   if (ORIGINAL_ROUTER_API_KEY === undefined) delete process.env.ROUTER_API_KEY;
@@ -37,7 +37,7 @@ const writeExtra = {
 };
 
 describe("CCR in-memory store contract", () => {
-  beforeEach(() => ccr.resetCcrStore());
+  beforeEach(async () => ccr.resetCcrStore());
 
   it("stores metadata, references, pagination, deletion, and caller-scoped stats", async () => {
     const first = ccr.tryStoreBlock("first\nblock", "tenant-a", {
@@ -148,7 +148,7 @@ describe("CCR in-memory store contract", () => {
 });
 
 describe("CCR MCP contracts and handlers", () => {
-  beforeEach(() => ccr.resetCcrStore());
+  beforeEach(async () => ccr.resetCcrStore());
 
   it("registers all six tools canonically with least-privilege scopes", async () => {
     const expected = {

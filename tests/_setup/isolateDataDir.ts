@@ -18,6 +18,12 @@
 // so concurrent test processes never collide. Tests that set DATA_DIR explicitly keep
 // winning — this only fills in an isolated default when none was chosen.
 import fs from "node:fs";
+
+// Test-only: never block file teardown on the LLMLingua ONNX pre-warm worker
+// (its model load can never complete in a sandbox; the lazy path still works
+// when the pack is genuinely present).
+process.env.OMNIROUTE_DISABLE_ULTRA_PREWARM = "1";
+
 import os from "node:os";
 import path from "node:path";
 

@@ -71,7 +71,7 @@ describe("headroom SmartCrusher — developer-role guard (9router#2132)", () => 
     assert.equal(found.length, 0);
   });
 
-  it("headroomEngine.apply leaves a Codex-CLI-shaped developer turn untouched end-to-end", async () => {
+  it("headroomEngine.apply leaves a Codex-CLI-shaped developer turn untouched end-to-end", () => {
     const json = JSON.stringify(makePlanSchemaExample());
     const body: Record<string, unknown> = {
       model: "gpt-5-codex",
@@ -84,7 +84,7 @@ describe("headroom SmartCrusher — developer-role guard (9router#2132)", () => 
       ],
     };
 
-    const result = await headroomEngine.apply(body);
+    const result = headroomEngine.apply(body);
     assert.equal(result.compressed, false);
     assert.deepEqual(result.body, body);
   });

@@ -6,7 +6,7 @@ import {
   resetCcrStore,
 } from "../../../open-sse/services/compression/engines/ccr/index.ts";
 
-test.beforeEach(() => resetCcrStore());
+test.beforeEach(async () => resetCcrStore());
 
 const block = ["a ok", "b ERROR", "c ok", "d ERROR"].join("\n");
 

@@ -42,14 +42,16 @@ describe("session-dedup engine", () => {
     assert.ok(typeof engine.stackPriority === "number");
   });
 
-  it("deduplicates a block appearing verbatim in turn 1 and turn 3", async () => {
+  it("deduplicates a block appearing verbatim in turn 1 and turn 3", () => {
     const body = makeBody([
       { role: "user", content: `Here is the code:\n${REPEATED_BLOCK}` },
       { role: "assistant", content: "I understand the code." },
       { role: "user", content: `Please review again:\n${REPEATED_BLOCK}` },
+      // Closes the turn: the current turn is never deduped.
+      { role: "assistant", content: "Reviewed." },
     ]);
 
-    const result = await sessionDedupEngine.apply(body as Record<string, unknown>);
+    const result = sessionDedupEngine.apply(body as Record<string, unknown>);
 
     assert.equal(result.compressed, true, "should report compressed=true when dedup happened");
 
@@ -85,14 +87,14 @@ describe("session-dedup engine", () => {
     assert.ok(result.stats!.compressedTokens < result.stats!.originalTokens);
   });
 
-  it("does NOT dedup small/unique blocks (no false positives)", async () => {
+  it("does NOT dedup small/unique blocks (no false positives)", () => {
     const body = makeBody([
       { role: "user", content: "hi" },
       { role: "assistant", content: "hello" },
       { role: "user", content: "bye" },
     ]);
 
-    const result = await sessionDedupEngine.apply(body as Record<string, unknown>);
+    const result = sessionDedupEngine.apply(body as Record<string, unknown>);
 
     assert.equal(result.compressed, false, "must not dedup tiny/unique messages");
 
@@ -102,21 +104,61 @@ describe("session-dedup engine", () => {
     assert.equal(messages[2].content, "bye");
   });
 
-  it("never deduplicates the system prompt", async () => {
+  it("O(n²) guard: a huge multi-thousand-line message stays bounded in time and memory", () => {
+    // Regression for the OOM incident: an agent conversation embedded a large
+    // line-numbered file view (a tool result pasting a multi-thousand-line file
+    // back into the chat) repeated across messages. findSuffixBlocks generated
+    // one full-length suffix string per line, all retained at once (~1.7GB of
+    // live strings), OOM-killing the heap.
+    // The MAX_SUFFIX_STARTS / MAX_TOTAL_BLOCK_BYTES guards must keep this bounded.
+    const hugeLines: string[] = [];
+    for (let i = 0; i < 6000; i++) {
+      // ~80 chars/line so each suffix is large — the pathological shape.
+      hugeLines.push(
+        `${i}:               "config_snapshot": { "value": ${i}, "pad": "xxxxxxxxxxxxxx" }`
+      );
+    }
+    const hugeContent = hugeLines.join("\n");
+    const body = makeBody([
+      { role: "user", content: `Read file result:\n${hugeContent}` },
+      { role: "assistant", content: "analysing" },
+      { role: "user", content: `Read file again:\n${hugeContent}` },
+    ]);
+
+    const before = process.memoryUsage().heapUsed;
+    const t0 = Date.now();
+    const result = sessionDedupEngine.apply(body as Record<string, unknown>);
+    const elapsed = Date.now() - t0;
+    const grew = process.memoryUsage().heapUsed - before;
+
+    // Must complete quickly (O(n²) time would take seconds/minutes here).
+    assert.ok(elapsed < 4000, `session-dedup must stay fast on huge input (took ${elapsed}ms)`);
+    // Heap growth must be bounded well below the pre-fix multi-hundred-MB / GB blow-up.
+    // Pre-fix this single call retained hundreds of MB of suffix strings; the 8MB
+    // block budget (plus overhead) must keep transient growth modest.
+    assert.ok(
+      grew < 120 * 1024 * 1024,
+      `heap growth must stay bounded (grew ${(grew / 1048576).toFixed(1)}MB)`
+    );
+    // Result must still be a valid body (engine did not throw / corrupt).
+    assert.ok(Array.isArray((result.body as Record<string, unknown>).messages));
+  });
+
+  it("never deduplicates the system prompt", () => {
     const body = makeBody([
       { role: "system", content: REPEATED_BLOCK },
       { role: "user", content: REPEATED_BLOCK },
       { role: "assistant", content: "ok" },
     ]);
 
-    const result = await sessionDedupEngine.apply(body as Record<string, unknown>);
+    const result = sessionDedupEngine.apply(body as Record<string, unknown>);
 
     const messages = result.body.messages as Array<{ role: string; content: string }>;
     // System prompt must always remain intact regardless
     assert.ok(messages[0].content.includes(REPEATED_BLOCK), "system prompt must never be touched");
   });
 
-  it("does not corrupt multipart (non-string) content items", async () => {
+  it("does not corrupt multipart (non-string) content items", () => {
     const multipartBody = {
       model: "gpt-4",
       messages: [
@@ -136,7 +178,7 @@ describe("session-dedup engine", () => {
     };
 
     // Must not throw and must not corrupt image parts
-    const result = await sessionDedupEngine.apply(multipartBody as Record<string, unknown>);
+    const result = sessionDedupEngine.apply(multipartBody as Record<string, unknown>);
     const messages = result.body.messages as Array<{ role: string; content: unknown }>;
     const firstContent = messages[0].content as Array<{ type: string; image_url?: unknown }>;
     const imageItem = firstContent.find((c) => c.type === "image_url");

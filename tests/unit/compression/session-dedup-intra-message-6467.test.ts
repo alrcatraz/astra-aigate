@@ -30,13 +30,23 @@ function singleMessageBody(repeats: number): Record<string, unknown> {
     parts.push(`--- section ${i} ---`);
     parts.push(BLOCK);
   }
-  return { messages: [{ role: "user", content: parts.join("\n") }] };
+  return {
+    messages: [
+      { role: "user", content: parts.join("\n") },
+      // Turn closed: sole message is in completed history (no text slots in assistant turn).
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "c1", type: "function", function: { name: "tool", arguments: "{}" } }],
+      },
+    ],
+  };
 }
 
 describe("session-dedup intra-message dedup (#6467)", () => {
-  it("deduplicates a block repeated within a single message", async () => {
+  it("deduplicates a block repeated within a single message", () => {
     const body = singleMessageBody(3);
-    const result = await sessionDedupEngine.apply(body, { stepConfig: {} });
+    const result = sessionDedupEngine.apply(body, { stepConfig: {} });
 
     assert.equal(result.compressed, true, "a single message with an internal repeat must compress");
     const text = (result.body.messages as Array<{ content: string }>)[0].content;
@@ -48,9 +58,58 @@ describe("session-dedup intra-message dedup (#6467)", () => {
     assert.equal(markerCount, 2, "two of the three occurrences must become markers");
   });
 
-  it("leaves a single message with no internal repetition untouched", async () => {
+  it("leaves a single message with no internal repetition untouched", () => {
     const body = singleMessageBody(1);
-    const result = await sessionDedupEngine.apply(body, { stepConfig: {} });
+    const result = sessionDedupEngine.apply(body, { stepConfig: {} });
     assert.equal(result.compressed, false, "no repeated block → no compression");
+  });
+
+  it("does not compile huge repeated literal memory blocks into RegExp", () => {
+    const originalRegExp = globalThis.RegExp;
+    let hugeRegExpAttempted = false;
+
+    class GuardedRegExp extends originalRegExp {
+      constructor(pattern: string | RegExp, flags?: string) {
+        if (typeof pattern === "string" && pattern.length > 10_000) {
+          hugeRegExpAttempted = true;
+          throw new Error("Regular expression too large");
+        }
+        super(pattern, flags);
+      }
+    }
+
+    const escapedJsonLikeLines = Array.from(
+      { length: 20 },
+      (_, i) =>
+        `    {\\"id\\":\\"memory-${i}\\",\\"text\\":\\"${"Meta Ads [cost] ".repeat(80)}\\$${i}.00 + regex? chars.*\\"}`
+    ).join("\n");
+    const content = [`first copy`, escapedJsonLikeLines, `second copy`, escapedJsonLikeLines].join(
+      "\n"
+    );
+
+    try {
+      globalThis.RegExp = GuardedRegExp as RegExpConstructor;
+      const result = sessionDedupEngine.apply(
+        {
+          messages: [
+            { role: "user", content },
+            // Turn closed: sole message is in completed history.
+            {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                { id: "c1", type: "function", function: { name: "tool", arguments: "{}" } },
+              ],
+            },
+          ],
+        },
+        { stepConfig: { minBlockChars: 80 } }
+      );
+
+      assert.equal(result.compressed, true, "the repeated memory block should still deduplicate");
+      assert.equal(hugeRegExpAttempted, false, "session-dedup must use literal scanning");
+    } finally {
+      globalThis.RegExp = originalRegExp;
+    }
   });
 });

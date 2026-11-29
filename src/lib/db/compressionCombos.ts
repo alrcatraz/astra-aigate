@@ -3,9 +3,10 @@ import type {
   CompressionEngineId,
   CompressionPipelineStep,
 } from "@omniroute/open-sse/services/compression/types.ts";
+import type { OutputStyleSelectionEntry } from "@omniroute/open-sse/services/compression/outputStyles/apply.ts";
 
 import { backupDbFile } from "./backup";
-import { getDbInstance, rowToCamel, getAsyncDb } from "./core";
+import { getAsyncDb, rowToCamel } from "./core";
 
 export interface CompressionCombo {
   id: string;
@@ -15,6 +16,7 @@ export interface CompressionCombo {
   languagePacks: string[];
   outputMode: boolean;
   outputModeIntensity: string;
+  outputStyles: OutputStyleSelectionEntry[];
   isDefault: boolean;
   createdAt: string;
   updatedAt: string;
@@ -31,18 +33,22 @@ type JsonRecord = Record<string, unknown>;
 
 const DEFAULT_COMPRESSION_COMBO_ID = "default-caveman";
 const DEFAULT_COMPRESSION_COMBO_NAME = "Standard Savings";
-const DEFAULT_COMPRESSION_COMBO_DESCRIPTION = "Default RTK + Caveman compression pipeline";
+const DEFAULT_COMPRESSION_COMBO_DESCRIPTION = "Default lossless dedup and whitespace compression";
+const LEGACY_RTK_CAVEMAN_DESCRIPTION = "Default RTK + Caveman compression pipeline";
 const LEGACY_DEFAULT_COMPRESSION_COMBO_DESCRIPTION = "Default Caveman compression pipeline";
 
 function defaultCompressionComboPipeline(): CompressionPipelineStep[] {
-  return [
-    { engine: "rtk", intensity: "standard" },
-    { engine: "caveman", intensity: "full" },
-  ];
+  return [{ engine: "session-dedup" }, { engine: "lite" }];
 }
 
-async function toRecord(value: unknown): Promise<JsonRecord> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
+function isPreviousLossySeedPipeline(pipeline: CompressionPipelineStep[]): boolean {
+  return (
+    pipeline.length === 2 &&
+    pipeline[0]?.engine === "rtk" &&
+    pipeline[0]?.intensity === "standard" &&
+    pipeline[1]?.engine === "caveman" &&
+    pipeline[1]?.intensity === "full"
+  );
 }
 
 function parseJsonArray<T>(value: unknown, fallback: T[]): T[] {
@@ -71,30 +77,38 @@ const KNOWN_ENGINE_IDS = [
   "codex-responses",
 ];
 
-async function normalizePipeline(value: unknown): Promise<CompressionPipelineStep[]> {
+function normalizePipeline(value: unknown): CompressionPipelineStep[] {
   return parseJsonArray<CompressionPipelineStep>(value, []).filter((step) => {
     return step && typeof step === "object" && KNOWN_ENGINE_IDS.includes(String(step.engine));
   });
 }
 
-async function normalizeLanguagePacks(value: unknown): Promise<string[]> {
+function normalizeLanguagePacks(value: unknown): string[] {
   const packs = parseJsonArray<string>(value, ["en"]).filter(
     (pack): pack is string => typeof pack === "string" && pack.trim().length > 0
   );
   return [...new Set(packs.length > 0 ? packs.map((pack) => pack.trim()) : ["en"])];
 }
 
+function normalizeOutputStyles(value: unknown): OutputStyleSelectionEntry[] {
+  return parseJsonArray<OutputStyleSelectionEntry>(value, []).filter(
+    (entry): entry is OutputStyleSelectionEntry =>
+      Boolean(entry) &&
+      typeof entry === "object" &&
+      typeof entry.id === "string" &&
+      entry.id.trim().length > 0 &&
+      ["lite", "full", "ultra"].includes(entry.level)
+  );
+}
+
 function isLegacySeededDefaultPipeline(pipeline: CompressionPipelineStep[]): boolean {
-  // SYNCHRONOUS predicate: the guard at its call site does !pred(...) — an async
-  // version returns a Promise which is always truthy, so !Promise === false and
-  // the guard never blocked, overwriting the user's pipeline on every read.
   if (pipeline.length !== 1) return false;
   const [step] = pipeline;
   return step.engine === "caveman" && (step.intensity === undefined || step.intensity === "full");
 }
 
 async function upgradeLegacySeededDefaultCompressionCombo(): Promise<void> {
-  const db = await getAsyncDb();
+  const db = getAsyncDb();
   const row = (await db
     .prepare("SELECT name, description, pipeline FROM compression_combos WHERE id = ?")
     .get(DEFAULT_COMPRESSION_COMBO_ID)) as
@@ -104,12 +118,15 @@ async function upgradeLegacySeededDefaultCompressionCombo(): Promise<void> {
 
   const description = String(row.description ?? "");
   const isSeededMetadata =
-    (await String(row.name ?? "")) === DEFAULT_COMPRESSION_COMBO_NAME &&
+    String(row.name ?? "") === DEFAULT_COMPRESSION_COMBO_NAME &&
     (description === LEGACY_DEFAULT_COMPRESSION_COMBO_DESCRIPTION ||
+      description === LEGACY_RTK_CAVEMAN_DESCRIPTION ||
       description === DEFAULT_COMPRESSION_COMBO_DESCRIPTION);
 
-  if (!isSeededMetadata || !isLegacySeededDefaultPipeline(await normalizePipeline(row.pipeline)))
-    return;
+  const pipeline = normalizePipeline(row.pipeline);
+  const untouchedSeed =
+    isLegacySeededDefaultPipeline(pipeline) || isPreviousLossySeedPipeline(pipeline);
+  if (!isSeededMetadata || !untouchedSeed) return;
 
   await db
     .prepare(
@@ -127,8 +144,14 @@ async function upgradeLegacySeededDefaultCompressionCombo(): Promise<void> {
     );
 }
 
+// Bootstrap once per DB instance: listCompressionCombos() runs on every chat request,
+// and the INSERT OR IGNORE seed takes the write lock even when the row exists. Keyed
+// by instance so a restore/reset (new instance) bootstraps again.
+const bootstrappedDbs = new WeakSet<object>();
+
 async function ensureCompressionComboTables(): Promise<void> {
-  const db = await getAsyncDb();
+  const db = getAsyncDb();
+  if (bootstrappedDbs.has(db)) return;
   await db.exec(`
     CREATE TABLE IF NOT EXISTS compression_combos (
       id TEXT PRIMARY KEY,
@@ -138,6 +161,7 @@ async function ensureCompressionComboTables(): Promise<void> {
       language_packs TEXT DEFAULT '["en"]',
       output_mode INTEGER DEFAULT 0,
       output_mode_intensity TEXT DEFAULT 'full',
+      output_styles TEXT DEFAULT '[]',
       is_default INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
@@ -158,6 +182,39 @@ async function ensureCompressionComboTables(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_compression_combo_assignments_routing
       ON compression_combo_assignments(routing_combo_id);
   `);
+  // Schema authority for our own table: migration 042 created an older shape, and
+  // CREATE IF NOT EXISTS cannot add columns to an existing table. Backfill any
+  // column the current module writes but an older schema lacks (idempotent,
+  // same PRAGMA-table_info pattern as core.ts column backfills).
+  const expectedComboColumns = [
+    "id",
+    "name",
+    "description",
+    "pipeline",
+    "language_packs",
+    "output_mode",
+    "output_mode_intensity",
+    "output_styles",
+    "is_default",
+    "created_at",
+    "updated_at",
+  ];
+  const existingCols = new Set(
+    (
+      (await db.prepare("PRAGMA table_info(compression_combos)").all()) as Array<{ name: string }>
+    ).map((c) => c.name)
+  );
+  for (const col of expectedComboColumns) {
+    if (!existingCols.has(col)) {
+      const ddlType =
+        col === "output_mode" || col === "is_default"
+          ? "INTEGER"
+          : col === "created_at" || col === "updated_at"
+            ? "TEXT DEFAULT (datetime('now'))"
+            : "TEXT DEFAULT '[]'";
+      await db.exec(`ALTER TABLE compression_combos ADD COLUMN ${col} ${ddlType}`);
+    }
+  }
   await db
     .prepare(
       `
@@ -178,26 +235,28 @@ async function ensureCompressionComboTables(): Promise<void> {
       1
     );
   await upgradeLegacySeededDefaultCompressionCombo();
+  bootstrappedDbs.add(db);
 }
 
-async function rowToCompressionCombo(row: unknown): Promise<CompressionCombo | null> {
+function rowToCompressionCombo(row: unknown): CompressionCombo | null {
   if (!row) return null;
   const camel = rowToCamel(row as Record<string, unknown>) as JsonRecord;
   return {
     id: String(camel.id),
     name: String(camel.name ?? ""),
     description: String(camel.description ?? ""),
-    pipeline: await normalizePipeline(camel.pipeline),
-    languagePacks: await normalizeLanguagePacks(camel.languagePacks),
+    pipeline: normalizePipeline(camel.pipeline),
+    languagePacks: normalizeLanguagePacks(camel.languagePacks),
     outputMode: Boolean(camel.outputMode),
     outputModeIntensity: String(camel.outputModeIntensity ?? "full"),
+    outputStyles: normalizeOutputStyles(camel.outputStyles),
     isDefault: Boolean(camel.isDefault),
     createdAt: String(camel.createdAt ?? ""),
     updatedAt: String(camel.updatedAt ?? ""),
   };
 }
 
-async function rowToAssignment(row: unknown): Promise<CompressionComboAssignment | null> {
+function rowToAssignment(row: unknown): CompressionComboAssignment | null {
   if (!row) return null;
   const camel = rowToCamel(row as Record<string, unknown>) as JsonRecord;
   return {
@@ -208,7 +267,7 @@ async function rowToAssignment(row: unknown): Promise<CompressionComboAssignment
   };
 }
 
-async function buildComboPayload(data: Partial<CompressionCombo>, existing?: CompressionCombo) {
+function buildComboPayload(data: Partial<CompressionCombo>, existing?: CompressionCombo) {
   const now = new Date().toISOString();
   return {
     id: existing?.id ?? data.id ?? uuidv4(),
@@ -228,6 +287,9 @@ async function buildComboPayload(data: Partial<CompressionCombo>, existing?: Com
           : ["en"],
     outputMode: data.outputMode ?? existing?.outputMode ?? false,
     outputModeIntensity: data.outputModeIntensity ?? existing?.outputModeIntensity ?? "full",
+    // Explicit [] clears the combo's own selection (back to inheriting the global panel);
+    // undefined leaves an existing selection untouched.
+    outputStyles: data.outputStyles ?? existing?.outputStyles ?? [],
     isDefault: data.isDefault ?? existing?.isDefault ?? false,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
@@ -236,18 +298,16 @@ async function buildComboPayload(data: Partial<CompressionCombo>, existing?: Com
 
 export async function listCompressionCombos(): Promise<CompressionCombo[]> {
   await ensureCompressionComboTables();
-  const db = await getAsyncDb();
+  const db = getAsyncDb();
   return (
-    await Promise.all(
-      (
-        await db
-          .prepare(
-            "SELECT * FROM compression_combos ORDER BY is_default DESC, name COLLATE NOCASE ASC"
-          )
-          .all()
-      ).map(rowToCompressionCombo)
-    )
-  ).filter((combo): combo is CompressionCombo => combo !== null);
+    await (
+      await db.prepare(
+        "SELECT * FROM compression_combos ORDER BY is_default DESC, name COLLATE NOCASE ASC"
+      )
+    ).all()
+  )
+    .map(rowToCompressionCombo)
+    .filter((combo): combo is CompressionCombo => combo !== null);
 }
 
 export async function getCompressionCombo(id: string): Promise<CompressionCombo | null> {
@@ -270,8 +330,8 @@ export async function createCompressionCombo(
   data: Partial<CompressionCombo>
 ): Promise<CompressionCombo> {
   await ensureCompressionComboTables();
-  const db = await getAsyncDb();
-  const combo = await buildComboPayload(data);
+  const db = getAsyncDb();
+  const combo = buildComboPayload(data);
   const tx = db.transaction(async () => {
     if (combo.isDefault) await db.prepare("UPDATE compression_combos SET is_default = 0").run();
     await db
@@ -279,9 +339,9 @@ export async function createCompressionCombo(
         `
       INSERT INTO compression_combos (
         id, name, description, pipeline, language_packs, output_mode, output_mode_intensity,
-        is_default, created_at, updated_at
+        output_styles, is_default, created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
       )
       .run(
@@ -292,6 +352,7 @@ export async function createCompressionCombo(
         JSON.stringify(combo.languagePacks),
         combo.outputMode ? 1 : 0,
         combo.outputModeIntensity,
+        JSON.stringify(combo.outputStyles),
         combo.isDefault ? 1 : 0,
         combo.createdAt,
         combo.updatedAt
@@ -309,8 +370,8 @@ export async function updateCompressionCombo(
   await ensureCompressionComboTables();
   const existing = await getCompressionCombo(id);
   if (!existing) return null;
-  const combo = await buildComboPayload(data, existing);
-  const db = await getAsyncDb();
+  const combo = buildComboPayload(data, existing);
+  const db = getAsyncDb();
   const tx = db.transaction(async () => {
     if (combo.isDefault) await db.prepare("UPDATE compression_combos SET is_default = 0").run();
     await db
@@ -318,7 +379,7 @@ export async function updateCompressionCombo(
         `
       UPDATE compression_combos
       SET name = ?, description = ?, pipeline = ?, language_packs = ?, output_mode = ?,
-          output_mode_intensity = ?, is_default = ?, updated_at = ?
+          output_mode_intensity = ?, output_styles = ?, is_default = ?, updated_at = ?
       WHERE id = ?
     `
       )
@@ -329,6 +390,7 @@ export async function updateCompressionCombo(
         JSON.stringify(combo.languagePacks),
         combo.outputMode ? 1 : 0,
         combo.outputModeIntensity,
+        JSON.stringify(combo.outputStyles),
         combo.isDefault ? 1 : 0,
         combo.updatedAt,
         id
@@ -350,10 +412,10 @@ export async function deleteCompressionCombo(id: string): Promise<boolean> {
 
 export async function setDefaultCompressionCombo(id: string): Promise<boolean> {
   await ensureCompressionComboTables();
-  if (!(await getCompressionCombo(id))) return false;
-  const db = await getAsyncDb();
+  if (!getCompressionCombo(id)) return false;
+  const db = getAsyncDb();
   const now = new Date().toISOString();
-  await db.transaction(async () => {
+  db.transaction(async () => {
     await db.prepare("UPDATE compression_combos SET is_default = 0").run();
     await db
       .prepare("UPDATE compression_combos SET is_default = 1, updated_at = ? WHERE id = ?")
@@ -367,17 +429,12 @@ export async function getAssignmentsForCompressionCombo(
   id: string
 ): Promise<CompressionComboAssignment[]> {
   await ensureCompressionComboTables();
-  return (
-    await Promise.all(
-      (
-        await getAsyncDb()
-          .prepare(
-            "SELECT * FROM compression_combo_assignments WHERE compression_combo_id = ? ORDER BY routing_combo_id"
-          )
-          .all(id)
-      ).map(rowToAssignment)
-    )
-  ).filter((assignment): assignment is CompressionComboAssignment => assignment !== null);
+  const stmt = await getAsyncDb().prepare(
+    "SELECT * FROM compression_combo_assignments WHERE compression_combo_id = ? ORDER BY routing_combo_id"
+  );
+  return (await stmt.all(id))
+    .map(rowToAssignment)
+    .filter((assignment): assignment is CompressionComboAssignment => assignment !== null);
 }
 
 export async function getCompressionComboForRoutingCombo(
@@ -403,7 +460,7 @@ export async function assignRoutingCombo(
   routingComboId: string
 ): Promise<boolean> {
   await ensureCompressionComboTables();
-  if (!(await getCompressionCombo(compressionComboId)) || !routingComboId.trim()) return false;
+  if (!getCompressionCombo(compressionComboId) || !routingComboId.trim()) return false;
   await getAsyncDb()
     .prepare(
       `
@@ -417,21 +474,6 @@ export async function assignRoutingCombo(
   backupDbFile("pre-write");
   return true;
 }
-
-export async function unassignRoutingCombo(
-  compressionComboId: string,
-  routingComboId: string
-): Promise<boolean> {
-  await ensureCompressionComboTables();
-  const result = await getAsyncDb()
-    .prepare(
-      "DELETE FROM compression_combo_assignments WHERE compression_combo_id = ? AND routing_combo_id = ?"
-    )
-    .run(compressionComboId, routingComboId);
-  if (result.changes > 0) backupDbFile("pre-write");
-  return result.changes > 0;
-}
-
 // Static stackPriority map — mirrors the values defined in each engine file.
 // Using a static map avoids cross-workspace imports (open-sse → src/lib/db) that
 // would introduce a circular dependency detected by check:cycles.
@@ -481,7 +523,7 @@ export async function setEngineInDefaultCombo(
   // Direct UPDATE — preserves empty pipeline (Fix #2) without going through
   // buildComboPayload which falls back to defaultCompressionComboPipeline() when
   // the incoming array is empty.
-  const db = await getAsyncDb();
+  const db = getAsyncDb();
   const now = new Date().toISOString();
   await db
     .prepare("UPDATE compression_combos SET pipeline = ?, updated_at = ? WHERE id = ?")
@@ -496,9 +538,9 @@ export async function updateAssignments(
   routingComboIds: string[]
 ): Promise<boolean> {
   await ensureCompressionComboTables();
-  if (!(await getCompressionCombo(compressionComboId))) return false;
+  if (!getCompressionCombo(compressionComboId)) return false;
   const cleanedIds = [...new Set(routingComboIds.map((id) => id.trim()).filter(Boolean))];
-  const db = await getAsyncDb();
+  const db = getAsyncDb();
   db.transaction(async () => {
     await db
       .prepare("DELETE FROM compression_combo_assignments WHERE compression_combo_id = ?")

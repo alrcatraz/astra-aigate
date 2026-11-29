@@ -27,6 +27,12 @@ async function resetStorage() {
   globalThis.fetch = originalFetch;
   resetAllCircuitBreakers();
   readCacheDb.invalidateDbCache();
+  // The mocked responses carry a dummy usage.prompt_tokens; the measured-feedback
+  // calibration LRU is module-global, so without clearing it one test's fake
+  // value becomes the next test's token estimate (10 tokens -> compression skipped).
+  const { clearSessionTokenCalibration } =
+    await import("../../../open-sse/services/compression/sessionTokenCalibration.ts");
+  clearSessionTokenCalibration();
   await new Promise((resolve) => setTimeout(resolve, 20));
   core.resetDbInstance();
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -129,7 +135,7 @@ test("a request without a compression header runs the seeded default combo's saf
 
 test("a request without a compression header drops lossy steps added to the default combo", async () => {
   await storeLegacyStackedSettings();
-  const edited = compressionCombosDb.setEngineInDefaultCombo("rtk", true);
+  const edited = await compressionCombosDb.setEngineInDefaultCombo("rtk", true);
   assert.ok(
     edited?.pipeline.some((step) => step.engine === "rtk"),
     "rtk should join the combo"
@@ -143,9 +149,15 @@ test("a request without a compression header drops lossy steps added to the defa
 
 test("allow-lossy still runs the lossy steps of an edited default combo", async () => {
   await storeLegacyStackedSettings();
-  compressionCombosDb.setEngineInDefaultCombo("rtk", true);
+  await compressionCombosDb.setEngineInDefaultCombo("rtk", true);
 
   const { toolContent, debugLines } = await sendRepeatedToolOutput("allow-lossy");
+  console.error(
+    "DEBUG-ALLOWLOSSY lines=",
+    JSON.stringify(debugLines),
+    "contentHead=",
+    JSON.stringify(String(toolContent).slice(0, 120))
+  );
 
   assert.ok(debugLines.includes(DEFAULT_COMBO_APPLIED), "the default-combo fallback should apply");
   assert.match(toolContent, RTK_MARKER);
@@ -153,7 +165,7 @@ test("allow-lossy still runs the lossy steps of an edited default combo", async 
 
 test("a named combo chosen by the compression header is not replaced by the default combo", async () => {
   await storeLegacyStackedSettings();
-  compressionCombosDb.createCompressionCombo({
+  await compressionCombosDb.createCompressionCombo({
     name: "RTK only",
     pipeline: [{ engine: "rtk", intensity: "standard" }],
   });

@@ -27,14 +27,14 @@ function freshDir() {
   fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   warnings.length = 0;
   console.warn = (...args: unknown[]) => {
     warnings.push(args.join(" "));
   };
 });
 
-after(() => {
+after(async () => {
   console.warn = originalWarn;
   resetDbInstance();
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

@@ -22,16 +22,14 @@ type ErrorResponseBody = {
 };
 
 async function resetAuthRequiredStorage(): Promise<void> {
-  await core.resetDbInstanceDrained();
-  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  core.resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
   await settingsDb.updateSettings({
     requireLogin: true,
     setupComplete: true,
     password: "test-password-hash",
   });
-  core.getDbInstance();
-  await core.awaitDbMigrations();
 }
 
 test.beforeEach(async () => {
@@ -39,13 +37,13 @@ test.beforeEach(async () => {
   await resetAuthRequiredStorage();
 });
 
-test.after(async () => {
+test.after(() => {
   if (originalDataDir === undefined) delete process.env.DATA_DIR;
   else process.env.DATA_DIR = originalDataDir;
   if (originalJwtSecret === undefined) delete process.env.JWT_SECRET;
   else process.env.JWT_SECRET = originalJwtSecret;
-  await core.resetDbInstanceDrained();
-  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  core.resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test("RTK raw-output route requires management auth before reading retained output", async () => {

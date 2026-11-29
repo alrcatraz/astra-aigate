@@ -8,9 +8,7 @@ const tmpDir = mkdtempSync(join(tmpdir(), "omniroute-test-"));
 process.env.DATA_DIR = tmpDir;
 
 const core = await import("../../../src/lib/db/core.ts");
-await core.resetDbInstanceDrained();
-core.getDbInstance();
-await core.awaitDbMigrations();
+core.resetDbInstance();
 const { insertCompressionAnalyticsRow, getCompressionAnalyticsSummary } =
   await import("../../../src/lib/db/compressionAnalytics.ts");
 const { attachCompressionUsageReceipt } =
@@ -44,11 +42,11 @@ describe("compressionAnalytics", () => {
 
   after(() => {
     core.closeDbInstance();
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
-  it("empty table returns zeroed summary", async () => {
-    const summary = await getCompressionAnalyticsSummary();
+  it("empty table returns zeroed summary", () => {
+    const summary = getCompressionAnalyticsSummary();
     assert.deepEqual(summary, {
       totalRequests: 0,
       totalTokensSaved: 0,
@@ -80,7 +78,7 @@ describe("compressionAnalytics", () => {
     assert.equal(summary.last24h.length, 24);
   });
 
-  it("insert single row does not throw", async () => {
+  it("insert single row does not throw", () => {
     const row = {
       timestamp: new Date().toISOString(),
       mode: "lite",
@@ -89,7 +87,7 @@ describe("compressionAnalytics", () => {
       tokens_saved: 200,
     };
     assert.doesNotThrow(() => insertCompressionAnalyticsRow(row));
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.totalRequests, 1);
   });
 
@@ -124,7 +122,7 @@ describe("compressionAnalytics", () => {
     assert.equal(row.rtk_raw_output_total_bytes, 250);
   });
 
-  it("summary counts correctly after multiple inserts", async () => {
+  it("summary counts correctly after multiple inserts", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "lite",
@@ -146,11 +144,11 @@ describe("compressionAnalytics", () => {
       compressed_tokens: 400,
       tokens_saved: 100,
     });
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.totalRequests, 3);
   });
 
-  it("totalTokensSaved sums correctly", async () => {
+  it("totalTokensSaved sums correctly", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "lite",
@@ -165,11 +163,11 @@ describe("compressionAnalytics", () => {
       compressed_tokens: 280,
       tokens_saved: 20,
     });
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.totalTokensSaved, 220);
   });
 
-  it("byMode groups correctly", async () => {
+  it("byMode groups correctly", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "lite",
@@ -191,13 +189,13 @@ describe("compressionAnalytics", () => {
       compressed_tokens: 270,
       tokens_saved: 30,
     });
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.byMode["lite"].count, 2);
     assert.equal(summary.byMode["lite"].tokensSaved, 300);
     assert.equal(summary.byMode["standard"].count, 1);
   });
 
-  it("byProvider groups correctly", async () => {
+  it("byProvider groups correctly", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "lite",
@@ -214,12 +212,12 @@ describe("compressionAnalytics", () => {
       tokens_saved: 100,
       provider: "ProviderB",
     });
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.deepEqual(summary.byProvider["ProviderA"], { count: 1, tokensSaved: 200 });
     assert.deepEqual(summary.byProvider["ProviderB"], { count: 1, tokensSaved: 100 });
   });
 
-  it("since=24h filters rows older than 24h", async () => {
+  it("since=24h filters rows older than 24h", () => {
     const oldTimestamp = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
     const recentTimestamp = new Date().toISOString();
 
@@ -238,12 +236,12 @@ describe("compressionAnalytics", () => {
       tokens_saved: 100,
     });
 
-    const summary24h = await getCompressionAnalyticsSummary("24h");
+    const summary24h = getCompressionAnalyticsSummary("24h");
     assert.equal(summary24h.totalRequests, 1);
     assert.equal(summary24h.totalTokensSaved, 100);
   });
 
-  it("since=undefined returns all rows including old ones", async () => {
+  it("since=undefined returns all rows including old ones", () => {
     const oldTimestamp = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
     const recentTimestamp = new Date().toISOString();
 
@@ -262,12 +260,12 @@ describe("compressionAnalytics", () => {
       tokens_saved: 100,
     });
 
-    const summaryAll = await getCompressionAnalyticsSummary();
+    const summaryAll = getCompressionAnalyticsSummary();
     assert.equal(summaryAll.totalRequests, 2);
     assert.equal(summaryAll.totalTokensSaved, 300);
   });
 
-  it("avgSavingsPct calculates correctly", async () => {
+  it("avgSavingsPct calculates correctly", () => {
     // 200/1000 = 20%, 100/500 = 20% → avg = 20%
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
@@ -283,11 +281,11 @@ describe("compressionAnalytics", () => {
       compressed_tokens: 400,
       tokens_saved: 100,
     });
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.avgSavingsPct, 20);
   });
 
-  it("last24h hourly buckets have correct shape", async () => {
+  it("last24h hourly buckets have correct shape", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "lite",
@@ -295,7 +293,7 @@ describe("compressionAnalytics", () => {
       compressed_tokens: 800,
       tokens_saved: 200,
     });
-    const hourly = (await getCompressionAnalyticsSummary("24h")).last24h;
+    const hourly = getCompressionAnalyticsSummary("24h").last24h;
     assert(Array.isArray(hourly));
     assert(hourly.length <= 24);
     hourly.forEach((bucket) => {
@@ -305,7 +303,7 @@ describe("compressionAnalytics", () => {
     });
   });
 
-  it("attaches real usage receipts to the latest compression row", async () => {
+  it("attaches real usage receipts to the latest compression row", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "standard",
@@ -324,7 +322,7 @@ describe("compressionAnalytics", () => {
       },
       "provider"
     );
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.realUsage.requestsWithReceipts, 1);
     assert.equal(summary.realUsage.promptTokens, 710);
     assert.equal(summary.realUsage.completionTokens, 42);
@@ -334,7 +332,7 @@ describe("compressionAnalytics", () => {
     assert.equal(summary.realUsage.bySource.provider, 1);
   });
 
-  it("aggregates estimated USD savings separately from token estimates", async () => {
+  it("aggregates estimated USD savings separately from token estimates", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "standard",
@@ -346,12 +344,12 @@ describe("compressionAnalytics", () => {
     });
     attachCompressionUsageReceipt("req-usd", { prompt_tokens: 700, total_tokens: 700 }, "provider");
 
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.realUsage.requestsWithReceipts, 1);
     assert.equal(summary.realUsage.estimatedUsdSaved, 0.0015);
   });
 
-  it("summarizes validation fallback and output mode rows", async () => {
+  it("summarizes validation fallback and output mode rows", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "output-caveman",
@@ -368,14 +366,14 @@ describe("compressionAnalytics", () => {
       "provider"
     );
 
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.validationFallbacks, 1);
     assert.equal(summary.byMode["output-caveman"].count, 1);
     assert.equal(summary.realUsage.requestsWithReceipts, 1);
     assert.equal(summary.realUsage.totalTokens, 1020);
   });
 
-  it("summarizes MCP description estimates without counting them as provider receipts", async () => {
+  it("summarizes MCP description estimates without counting them as provider receipts", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "mcp-description",
@@ -386,7 +384,7 @@ describe("compressionAnalytics", () => {
       mcp_description_tokens_saved: 8,
     });
 
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.mcpDescriptionCompression.snapshots, 1);
     assert.equal(summary.mcpDescriptionCompression.estimatedTokensSaved, 8);
     assert.equal(summary.realUsage.requestsWithReceipts, 0);
@@ -395,7 +393,7 @@ describe("compressionAnalytics", () => {
 
   // #4268: attempted-but-no-op runs are recorded with skip_reason so Stacked is
   // visible even when it saves nothing, while saving aggregates stay net-saving-only.
-  it("records skipped (no-op) runs separately without polluting saving aggregates", async () => {
+  it("records skipped (no-op) runs separately without polluting saving aggregates", () => {
     // One real saving run...
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
@@ -422,7 +420,7 @@ describe("compressionAnalytics", () => {
       skip_reason: "no_savings",
     });
 
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
 
     // Saving aggregates count the net-saving run ONLY (skip rows excluded).
     assert.equal(summary.totalRequests, 1, "totalRequests must exclude skip rows");
@@ -436,7 +434,7 @@ describe("compressionAnalytics", () => {
     assert.equal(summary.bySkipReason.no_savings, 2);
   });
 
-  it("a mode with only no-op runs still appears (count 0, skipped > 0)", async () => {
+  it("a mode with only no-op runs still appears (count 0, skipped > 0)", () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "stacked",
@@ -446,7 +444,7 @@ describe("compressionAnalytics", () => {
       skip_reason: "no_savings",
     });
 
-    const summary = await getCompressionAnalyticsSummary();
+    const summary = getCompressionAnalyticsSummary();
     assert.equal(summary.totalRequests, 0, "no net-saving runs");
     assert.ok(summary.byMode.stacked, "stacked must appear even with only skip rows");
     assert.equal(summary.byMode.stacked.count, 0);

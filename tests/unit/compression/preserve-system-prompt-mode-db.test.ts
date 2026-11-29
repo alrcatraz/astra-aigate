@@ -19,11 +19,10 @@ const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-preserve-mode-
 process.env.DATA_DIR = TEMP_DIR;
 
 async function freshCompressionDb() {
-  const { getDbInstance, resetDbInstanceDrained, awaitDbMigrations } =
-    await import("../../../src/lib/db/core.ts");
+  const { getDbInstance, resetDbInstance } = await import("../../../src/lib/db/core.ts");
   const db = getDbInstance(); // runs migrations on first call
   db.prepare("DELETE FROM key_value WHERE namespace = 'compression'").run();
-  return { db, getDbInstance, resetDbInstanceDrained, awaitDbMigrations };
+  return { db, resetDbInstance };
 }
 
 async function readSettings() {
@@ -33,26 +32,24 @@ async function readSettings() {
 
 test.after(async () => {
   try {
-    const { resetDbInstanceDrained, getDbInstance, awaitDbMigrations } =
-      await import("../../../src/lib/db/core.ts");
-    await resetDbInstanceDrained();
+    const { resetDbInstance } = await import("../../../src/lib/db/core.ts");
+    resetDbInstance();
   } catch {
     /* core never loaded */
   }
   try {
-    fs.rmSync(TEMP_DIR, { recursive: true, force: true });
+    fs.rmSync(TEMP_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   } catch {
     /* best-effort */
   }
 });
 
 test("legacy preserveSystemPrompt=false (no mode row) derives whenNoCache", async () => {
-  const { db, resetDbInstanceDrained, getDbInstance, awaitDbMigrations } =
-    await freshCompressionDb();
+  const { db, resetDbInstance } = await freshCompressionDb();
   db.prepare(
     "INSERT OR REPLACE INTO key_value (namespace, key, value) VALUES ('compression','preserveSystemPrompt','false')"
   ).run();
-  await resetDbInstanceDrained(); // new db object => TTL cache miss on the next read
+  resetDbInstance(); // new db object => TTL cache miss on the next read
 
   const cfg = await readSettings();
   assert.equal(
@@ -69,34 +66,27 @@ test("legacy preserveSystemPrompt=false (no mode row) derives whenNoCache", asyn
     false,
     "legacy-off install must compress the system prompt when there is no cache"
   );
-  getDbInstance();
-  await awaitDbMigrations();
 });
 
 test("fresh install (no override rows) defaults to always", async () => {
-  const { resetDbInstanceDrained, getDbInstance, awaitDbMigrations } = await freshCompressionDb(); // wipes all compression rows
-  await resetDbInstanceDrained();
+  const { resetDbInstance } = await freshCompressionDb(); // wipes all compression rows
+  resetDbInstance();
 
   const cfg = await readSettings();
   assert.equal(cfg.preserveSystemPromptMode, "always", "fresh default mode is always");
   assert.equal(cfg.preserveSystemPrompt, true, "fresh default boolean is true");
-  getDbInstance();
-  await awaitDbMigrations();
 });
 
 test("an explicit mode row wins over the legacy boolean", async () => {
-  const { db, resetDbInstanceDrained, getDbInstance, awaitDbMigrations } =
-    await freshCompressionDb();
+  const { db, resetDbInstance } = await freshCompressionDb();
   db.prepare(
     "INSERT OR REPLACE INTO key_value (namespace, key, value) VALUES ('compression','preserveSystemPrompt','false')"
   ).run();
   db.prepare(
     "INSERT OR REPLACE INTO key_value (namespace, key, value) VALUES ('compression','preserveSystemPromptMode','\"never\"')"
   ).run();
-  await resetDbInstanceDrained();
+  resetDbInstance();
 
   const cfg = await readSettings();
   assert.equal(cfg.preserveSystemPromptMode, "never", "an explicit stored mode row wins");
-  getDbInstance();
-  await awaitDbMigrations();
 });

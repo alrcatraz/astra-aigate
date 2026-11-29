@@ -41,6 +41,10 @@ export function __setUltraSlmTestHooks(hooks: UltraSlmTestHooks): void {
  */
 export function slmAvailable(): boolean {
   if (_testHooks && typeof _testHooks.available === "boolean") return _testHooks.available;
+  // Best-effort fail-fast: test harnesses (and sandboxes without an ONNX runtime)
+  // must not block on a worker that can never start. The lazy first-call path
+  // still applies once the pack is genuinely available.
+  if (process.env.OMNIROUTE_DISABLE_ULTRA_PREWARM === "1") return false;
   if (_slmAvailable !== null) return _slmAvailable;
   _slmAvailable = depsAvailable();
   return _slmAvailable;

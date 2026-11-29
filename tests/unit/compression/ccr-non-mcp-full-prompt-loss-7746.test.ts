@@ -50,7 +50,7 @@ function makeOpenCodeStyleRequestBody() {
 }
 
 describe("issue #7746 — CCR must not reduce the sole user prompt to a bare, unretrievable marker", () => {
-  before(() => {
+  before(async () => {
     resetCcrStore();
   });
 

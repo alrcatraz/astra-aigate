@@ -1,4 +1,4 @@
-// listCompressionCombos() runs on every chat request (chatCore). Its table/seed
+// await listCompressionCombos() runs on every chat request (chatCore). Its table/seed
 // bootstrap must run once per DB instance: the INSERT OR IGNORE seed takes the
 // SQLite write lock even when the row exists, so a request could wait up to
 // busy_timeout while another process holds the lock.
@@ -17,7 +17,7 @@ const combosDb = await import("../../../src/lib/db/compressionCombos.ts");
 
 const WRITE_SQL = /\b(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i;
 
-function countWrites(fn: () => void): string[] {
+async function countWrites(fn: () => void | Promise<void>): Promise<string[]> {
   const db = core.getDbInstance() as unknown as {
     exec: (sql: string) => unknown;
     prepare: (sql: string) => unknown;
@@ -34,7 +34,7 @@ function countWrites(fn: () => void): string[] {
     return origPrepare.call(this, sql);
   };
   try {
-    fn();
+    await fn();
   } finally {
     db.exec = origExec;
     db.prepare = origPrepare;
@@ -42,27 +42,31 @@ function countWrites(fn: () => void): string[] {
   return seen;
 }
 
-test.after(() => {
+test.after(async () => {
   core.resetDbInstance();
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (ORIGINAL_DATA_DIR === undefined) delete process.env.DATA_DIR;
   else process.env.DATA_DIR = ORIGINAL_DATA_DIR;
 });
 
-test("second listCompressionCombos() call runs no write or DDL statement", () => {
-  const first = combosDb.listCompressionCombos();
+test("second listCompressionCombos() call runs no write or DDL statement", async () => {
+  const first = await combosDb.listCompressionCombos();
   assert.ok(first.some((c) => c.id === "default-caveman" && c.isDefault));
-  const writes = countWrites(() => combosDb.listCompressionCombos());
+  const writes = await countWrites(async () => {
+    await combosDb.listCompressionCombos();
+  });
   assert.deepEqual(writes, [], `expected no write statements, got: ${writes.join(" | ")}`);
 });
 
-test("a new DB instance (restore/reset) seeds again", () => {
-  combosDb.listCompressionCombos();
+test("a new DB instance (restore/reset) seeds again", async () => {
+  await combosDb.listCompressionCombos();
   core.resetDbInstance();
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
   // Drop the seed so only the bootstrap can bring it back on the fresh instance.
+  core.getDbInstance();
+  await core.awaitDbMigrations();
   core.getDbInstance().prepare("DELETE FROM compression_combos").run();
-  const combos = combosDb.listCompressionCombos();
+  const combos = await combosDb.listCompressionCombos();
   assert.ok(combos.some((c) => c.id === "default-caveman" && c.isDefault));
 });

@@ -18,15 +18,13 @@ function makeReq(body: unknown) {
     body: JSON.stringify(body),
   });
 }
-test.beforeEach(async () => {
-  await core.resetDbInstanceDrained();
+test.beforeEach(() => {
+  core.resetDbInstance();
   ccr.resetCcrStore();
-  core.getDbInstance();
-  await core.awaitDbMigrations();
 });
-test.after(async () => {
-  await core.resetDbInstanceDrained();
-  rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+test.after(() => {
+  core.resetDbInstance();
+  rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 test("mode:head n:2 returns first 2 lines", async () => {

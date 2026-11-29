@@ -43,7 +43,7 @@ function contentHash(text: string): string {
 // ─── cross-tenant IDOR isolation ─────────────────────────────────────────────
 
 describe("ccr security: cross-tenant IDOR isolation", () => {
-  beforeEach(() => resetCcrStore());
+  beforeEach(async () => resetCcrStore());
 
   it("[HIGH] principal B cannot retrieve a block stored by principal A", async () => {
     const hash = storeBlock(TEXT_A, "principalA");
@@ -109,7 +109,7 @@ describe("ccr security: cross-tenant IDOR isolation", () => {
 // ─── handleCcrRetrieve end-to-end isolation ───────────────────────────────────
 
 describe("ccr security: handleCcrRetrieve end-to-end isolation", () => {
-  beforeEach(() => resetCcrStore());
+  beforeEach(async () => resetCcrStore());
 
   it("handleCcrRetrieve with correct callerId returns content", async () => {
     const hash = storeBlock(TEXT_A, "callerA");
@@ -150,7 +150,7 @@ describe("ccr security: handleCcrRetrieve end-to-end isolation", () => {
 // ─── scoped retrieval feedback ────────────────────────────────────────────────
 
 describe("ccr security: [MEDIUM] scoped retrieval feedback (shouldSkipCompression)", () => {
-  beforeEach(() => resetCcrStore());
+  beforeEach(async () => resetCcrStore());
 
   it("A's retrievals do NOT flip B's shouldSkipCompression", async () => {
     const hash = storeBlock(TEXT_A, "principalA");
@@ -187,7 +187,7 @@ describe("ccr security: [MEDIUM] scoped retrieval feedback (shouldSkipCompressio
 // ─── bounded memory (LRU eviction) ───────────────────────────────────────────
 
 describe("ccr security: [MEDIUM] bounded memory (LRU eviction)", () => {
-  beforeEach(() => resetCcrStore());
+  beforeEach(async () => resetCcrStore());
 
   it("MAX_CCR_ENTRIES is exported and positive", async () => {
     assert.ok(typeof MAX_CCR_ENTRIES === "number", "MAX_CCR_ENTRIES must be a number");
@@ -250,7 +250,7 @@ describe("ccr security: [MEDIUM] bounded memory (LRU eviction)", () => {
 // ─── engine-level scoping: apply() threads principalId end-to-end ─────────────
 
 describe("ccr security: [HIGH] ccrEngine.apply scopes the stored block to the principal", () => {
-  beforeEach(() => resetCcrStore());
+  beforeEach(async () => resetCcrStore());
 
   const bigBlock = makeText("a large block that CCR would normally compress ", 5000);
   // #7746 follow-up: advertise the retrieve tool so apply() passes the caller

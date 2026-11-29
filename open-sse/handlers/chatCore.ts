@@ -1513,45 +1513,23 @@ export async function handleChatCore({
         const runCompression = (input: Record<string, unknown>) =>
           applyCompressionAsync(input, mode, compressionOptions);
         let result: CompressionResult;
-        if (compressionConfig.liveZone?.enabled === true) {
-          const { applyLiveZoneCompression } = await import("../services/compression/liveZone.ts");
-          const explicitSessionId =
-            clientRawRequest?.headers && typeof clientRawRequest.headers.get === "function"
-              ? clientRawRequest.headers.get("x-omniroute-session-id")
-              : getHeaderValueCaseInsensitive(
-                  clientRawRequest?.headers ?? null,
-                  "x-omniroute-session-id"
-                );
-          const liveZoneSessionId =
-            explicitSessionId ||
-            generateSessionId(compressionInputBody, {
-              provider,
-              connectionId: getCurrentConnectionId() ?? undefined,
-            }) ||
-            undefined;
-          result = await applyLiveZoneCompression(
+        if (compressionConfig.liveZone?.enabled === true || protectOpenCodePrefix) {
+          // Live-zone lane extracted to chatCore/liveZoneCompression.ts (chatCore slice 2,
+          // upstream v3.8.55): resolveRawPrefixOnMiss keeps the cached prefix byte-identical
+          // while still compressing new tool outputs (#18787).
+          const { runLiveZoneCompression } = await import("./chatCore/liveZoneCompression.ts");
+          result = await runLiveZoneCompression({
             compressionInputBody,
-            {
-              principalId: compressionPrincipalId,
-              sessionId: liveZoneSessionId,
-              variant: {
-                mode,
-                provider,
-                model: effectiveModel,
-                config: compressionConfig,
-                cachePrefix: {
-                  system: compressionInputBody.system,
-                  systemInstruction: compressionInputBody.systemInstruction,
-                  system_instruction: compressionInputBody.system_instruction,
-                  instructions: compressionInputBody.instructions,
-                  tools: compressionInputBody.tools,
-                  toolChoice: compressionInputBody.tool_choice,
-                },
-              },
-              ttlMinutes: compressionConfig.cacheMinutes,
-            },
-            runCompression
-          );
+            clientHeaders: clientRawRequest?.headers,
+            provider,
+            getCurrentConnectionId,
+            compressionPrincipalId,
+            mode,
+            effectiveModel,
+            compressionConfig,
+            preserveRawPrefixOnMiss: protectOpenCodePrefix,
+            runCompression,
+          });
         } else {
           result = await runCompression(compressionInputBody);
         }
