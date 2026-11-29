@@ -47,8 +47,8 @@ function setRow(key: string, value: unknown) {
 // The default combo is the pre-3.8.53 rtk+caveman seed kept by an operator rename (the 3.8.53
 // upgrader only rewrites untouched seed metadata), so the backfill has no structural engine
 // to turn on and caveman/rtk come from their (off) config blocks.
-function seedLegacyStackedInstall(opts: { cavemanEnabled: boolean }) {
-  updateCompressionCombo("default-caveman", {
+async function seedLegacyStackedInstall(opts: { cavemanEnabled: boolean }) {
+  await updateCompressionCombo("default-caveman", {
     name: "Ops pipeline",
     pipeline: [
       { engine: "rtk", intensity: "standard" },
@@ -62,7 +62,7 @@ function seedLegacyStackedInstall(opts: { cavemanEnabled: boolean }) {
 }
 
 test("no engines row + defaultMode stacked + every backfilled engine off → dispatch is off", async () => {
-  seedLegacyStackedInstall({ cavemanEnabled: false });
+  await seedLegacyStackedInstall({ cavemanEnabled: false });
   const cfg = await getCompressionSettings();
 
   // Precondition: this is the state the dashboard renders as "everything off".
@@ -79,7 +79,7 @@ test("no engines row + defaultMode stacked + every backfilled engine off → dis
 });
 
 test("no engines row + defaultMode stacked + caveman on → legacy stacked dispatch is preserved", async () => {
-  seedLegacyStackedInstall({ cavemanEnabled: true });
+  await seedLegacyStackedInstall({ cavemanEnabled: true });
   const cfg = await getCompressionSettings();
 
   assert.equal(cfg.enginesExplicit, false);

@@ -36,7 +36,7 @@ const writeExtra = {
   authInfo: { clientId: "tenant-a", scopes: ["write:compression"] },
 };
 
-describe("CCR in-memory store contract", () => {
+describe("CCR in-memory store contract", async () => {
   beforeEach(async () => ccr.resetCcrStore());
 
   it("stores metadata, references, pagination, deletion, and caller-scoped stats", async () => {
@@ -90,7 +90,7 @@ describe("CCR in-memory store contract", () => {
     assert.equal(active.stored, true);
     if (!expired.stored || !active.stored) return;
 
-    assert.equal(ccr.retrieveBlock(active.hash, "tenant-b", 61_000), "active");
+    assert.equal(await ccr.retrieveBlock(active.hash, "tenant-b", 61_000), "active");
     assert.equal(ccr.getCcrStoreStats("tenant-a", 60_999).lifecycle.expiredEvictions, 0);
     assert.equal(ccr.inspectCcrBlock(expired.hash, "tenant-a", 61_000), null);
     assert.equal(ccr.getCcrStoreStats("tenant-a", 61_000).lifecycle.expiredEvictions, 1);
@@ -133,7 +133,7 @@ describe("CCR in-memory store contract", () => {
     const result = ccr.tryStoreBlock("tenant-a secret", "tenant-a", { source: "mcp" });
     assert.equal(result.stored, true);
     if (!result.stored) return;
-    assert.equal(ccr.retrieveBlock(result.hash, "tenant-b"), null);
+    assert.equal(await ccr.retrieveBlock(result.hash, "tenant-b"), null);
     assert.equal(ccr.inspectCcrBlock(result.hash, "tenant-b"), null);
     assert.equal(ccr.listCcrBlocks("tenant-b").total, 0);
     assert.equal(ccr.deleteCcrBlock(result.hash, "tenant-b"), false);
@@ -143,11 +143,11 @@ describe("CCR in-memory store contract", () => {
       capacityEvictions: 0,
       rejectedStores: 0,
     });
-    assert.equal(ccr.retrieveBlock(result.hash, "tenant-a"), "tenant-a secret");
+    assert.equal(await ccr.retrieveBlock(result.hash, "tenant-a"), "tenant-a secret");
   });
 });
 
-describe("CCR MCP contracts and handlers", () => {
+describe("CCR MCP contracts and handlers", async () => {
   beforeEach(async () => ccr.resetCcrStore());
 
   it("registers all six tools canonically with least-privilege scopes", async () => {
@@ -175,7 +175,7 @@ describe("CCR MCP contracts and handlers", () => {
   });
 
   it("propagates store rejection reasons without changing the MCP result shape", async () => {
-    const result = await tools.handleCcrStoreTool(
+    const result = await await tools.handleCcrStoreTool(
       { content: "x".repeat(ccr.MAX_CCR_BLOCK_BYTES + 1), contentType: "text/plain" },
       writeExtra
     );
@@ -183,23 +183,29 @@ describe("CCR MCP contracts and handlers", () => {
   });
 
   it("stores through MCP and exposes metadata without content in inspect/list", async () => {
-    const stored = await tools.handleCcrStoreTool(
+    const stored = await await tools.handleCcrStoreTool(
       { content: "sensitive body", contentType: "text/plain", ttlSeconds: 120 },
       writeExtra
     );
     assert.equal(stored.stored, true);
     if (!stored.stored) return;
 
-    const inspected = await tools.handleCcrInspectTool({ hash: stored.reference.hash }, readExtra);
+    const inspected = await await tools.handleCcrInspectTool(
+      { hash: stored.reference.hash },
+      readExtra
+    );
     assert.equal(inspected.found, true);
     assert.equal(JSON.stringify(inspected).includes("sensitive body"), false);
-    const listed = await tools.handleCcrListTool({ limit: 10 }, readExtra);
+    const listed = await await tools.handleCcrListTool({ limit: 10 }, readExtra);
     assert.equal(listed.total, 1);
     assert.equal(JSON.stringify(listed).includes("sensitive body"), false);
-    assert.equal((await tools.handleCcrStatsTool({}, readExtra)).entries, 1);
-    assert.deepEqual(await tools.handleCcrDeleteTool({ hash: stored.reference.hash }, writeExtra), {
-      deleted: true,
-    });
+    assert.equal((await await tools.handleCcrStatsTool({}, readExtra)).entries, 1);
+    assert.deepEqual(
+      await await tools.handleCcrDeleteTool({ hash: stored.reference.hash }, writeExtra),
+      {
+        deleted: true,
+      }
+    );
   });
 
   it("does not include content in the CCR store audit input", async () => {
@@ -221,12 +227,12 @@ describe("CCR MCP contracts and handlers", () => {
     const stored = ccr.tryStoreBlock(content, "tenant-a", { source: "mcp" });
     assert.equal(stored.stored, true);
     if (!stored.stored) return;
-    const full = await tools.handleCcrRetrieveTool({ hash: stored.hash }, readExtra);
+    const full = await await tools.handleCcrRetrieveTool({ hash: stored.hash }, readExtra);
     assert.equal(full.found, true);
     assert.equal("content" in full, false);
     assert.equal("tooLargeForFull" in full && full.tooLargeForFull, true);
 
-    const head = await tools.handleCcrRetrieveTool(
+    const head = await await tools.handleCcrRetrieveTool(
       { hash: stored.hash, mode: "head", n: 2 },
       readExtra
     );
@@ -239,8 +245,14 @@ describe("CCR MCP contracts and handlers", () => {
     assert.equal(stored.stored, true);
     if (!stored.stored) return;
     const other = { authInfo: { clientId: "tenant-b", scopes: ["read:compression"] } };
-    assert.equal((await tools.handleCcrRetrieveTool({ hash: stored.hash }, other)).found, false);
-    assert.equal((await tools.handleCcrInspectTool({ hash: stored.hash }, other)).found, false);
-    assert.equal((await tools.handleCcrListTool({}, other)).total, 0);
+    assert.equal(
+      (await await tools.handleCcrRetrieveTool({ hash: stored.hash }, other)).found,
+      false
+    );
+    assert.equal(
+      (await await tools.handleCcrInspectTool({ hash: stored.hash }, other)).found,
+      false
+    );
+    assert.equal((await await tools.handleCcrListTool({}, other)).total, 0);
   });
 });

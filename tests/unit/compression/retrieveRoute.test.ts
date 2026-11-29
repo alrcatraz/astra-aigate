@@ -22,11 +22,11 @@ test.after(() => {
   rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 test("400 when hash is missing", async () => {
-  const res = await route.POST(makeReq({}));
+  const res = await await route.POST(makeReq({}));
   assert.equal(res.status, 400);
 });
 test("returns {found:false} for an unknown hash (never throws)", async () => {
-  const res = await route.POST(makeReq({ hash: "deadbeefdeadbeefdeadbeef" }));
+  const res = await await route.POST(makeReq({ hash: "deadbeefdeadbeefdeadbeef" }));
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.found, false);

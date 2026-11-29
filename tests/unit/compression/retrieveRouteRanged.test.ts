@@ -29,7 +29,7 @@ test.after(() => {
 
 test("mode:head n:2 returns first 2 lines", async () => {
   const hash = ccr.storeBlock(BLOCK); // management scope (no principalId)
-  const res = await route.POST(makeReq({ hash, mode: "head", n: 2 }));
+  const res = await await route.POST(makeReq({ hash, mode: "head", n: 2 }));
   assert.equal(res.status, 200);
   const json = await res.json();
   assert.equal(json.found, true);
@@ -38,7 +38,7 @@ test("mode:head n:2 returns first 2 lines", async () => {
 
 test("mode:stats returns correct line count", async () => {
   const hash = ccr.storeBlock(BLOCK);
-  const res = await route.POST(makeReq({ hash, mode: "stats" }));
+  const res = await await route.POST(makeReq({ hash, mode: "stats" }));
   assert.equal(res.status, 200);
   const json = await res.json();
   assert.equal(json.found, true);
@@ -47,7 +47,7 @@ test("mode:stats returns correct line count", async () => {
 
 test("mode:grep with ReDoS pattern is rejected and sanitized", async () => {
   const hash = ccr.storeBlock(BLOCK);
-  const res = await route.POST(makeReq({ hash, mode: "grep", pattern: "(a+)+$" }));
+  const res = await await route.POST(makeReq({ hash, mode: "grep", pattern: "(a+)+$" }));
   assert.equal(res.status, 200);
   const json = await res.json();
   assert.ok(json.error, "expected an error field for the rejected ReDoS pattern");
@@ -56,7 +56,7 @@ test("mode:grep with ReDoS pattern is rejected and sanitized", async () => {
 
 test("no mode returns the whole block (backward-compat)", async () => {
   const hash = ccr.storeBlock(BLOCK);
-  const res = await route.POST(makeReq({ hash }));
+  const res = await await route.POST(makeReq({ hash }));
   assert.equal(res.status, 200);
   const json = await res.json();
   assert.equal(json.found, true);

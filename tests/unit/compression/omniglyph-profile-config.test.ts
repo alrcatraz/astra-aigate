@@ -41,8 +41,8 @@ after(() => {
   else process.env.DATA_DIR = ORIGINAL_DATA_DIR;
 });
 
-describe("omniglyph profile config", () => {
-  it("o schema aceita os quatro perfis e recusa qualquer outro nome", () => {
+describe("omniglyph profile config", async () => {
+  it("o schema aceita os quatro perfis e recusa qualquer outro nome", async () => {
     for (const profile of ["coding-safe", "balanced", "aggressive", "passthrough"]) {
       const parsed = compressionSettingsUpdateSchema.safeParse({ omniglyph: { profile } });
       assert.equal(parsed.success, true, `perfil válido recusado: ${profile}`);

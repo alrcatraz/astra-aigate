@@ -25,7 +25,7 @@ test.after(async () => {
 });
 
 test("Responses WS uses the scoped safe Lite plan instead of the stored clipping step", async () => {
-  await compressionDb.updateCompressionSettings({
+  await await compressionDb.updateCompressionSettings({
     enabled: true,
     defaultMode: "lite",
     autoTriggerTokens: 0,
@@ -65,7 +65,7 @@ test("Responses WS uses the scoped safe Lite plan instead of the stored clipping
   assert.equal(Buffer.byteLength(input[0].output!), Buffer.byteLength(text));
   assert.equal(input[0].output, text);
   assert.deepEqual(body, before);
-  const stored = await compressionDb.getCompressionSettings();
+  const stored = await await compressionDb.getCompressionSettings();
   assert.equal(stored.lite?.compressToolResults, true);
   assert.equal(stored.stackedPipeline?.[0].config?.compressToolResults, true);
 });

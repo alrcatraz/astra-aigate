@@ -24,9 +24,14 @@ const {
 const { maybeCompressMcpDescription, resetMcpDescriptionCompressionStats } =
   await import("../../../open-sse/mcp-server/descriptionCompressor.ts");
 const { updateCompressionSettings } = await import("../../../src/lib/db/compression.ts");
+const core = await import("../../../src/lib/db/core.ts");
+// Migration barrier: the async layer applies migrations on a timer, so the first
+// tool call must not race the schema (compression_analytics lands in 038).
+core.getDbInstance();
+await core.awaitDbMigrations();
 
-describe("compression MCP tool schemas", () => {
-  it("uses canonical read/write compression scopes", () => {
+describe("compression MCP tool schemas", async () => {
+  it("uses canonical read/write compression scopes", async () => {
     assert.deepEqual(compressionStatusTool.scopes, ["read:compression"]);
     assert.deepEqual(compressionConfigureTool.scopes, ["write:compression"]);
     assert.deepEqual(setCompressionEngineTool.scopes, ["write:compression"]);
@@ -35,7 +40,7 @@ describe("compression MCP tool schemas", () => {
   });
 });
 
-describe("handleCompressionStatus", () => {
+describe("handleCompressionStatus", async () => {
   it("returns an object with enabled field", async () => {
     const result = await handleCompressionStatus({});
     assert.ok("enabled" in result);
@@ -108,7 +113,7 @@ describe("handleCompressionStatus", () => {
   });
 });
 
-describe("handleCompressionConfigure", () => {
+describe("handleCompressionConfigure", async () => {
   it("returns success=true when called with empty args", async () => {
     const result = await handleCompressionConfigure({});
     assert.equal(result.success, true);
@@ -159,7 +164,7 @@ describe("handleCompressionConfigure", () => {
   });
 });
 
-describe("compression MCP RTK/combo tools", () => {
+describe("compression MCP RTK/combo tools", async () => {
   it("sets RTK engine through MCP", async () => {
     const result = await handleSetCompressionEngine({ engine: "rtk", rtkIntensity: "aggressive" });
     assert.equal(result.success, true);

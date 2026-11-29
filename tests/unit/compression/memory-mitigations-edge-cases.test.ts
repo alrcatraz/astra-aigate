@@ -32,12 +32,12 @@ function sha256hex(text: string): string {
   return crypto.createHash("sha256").update(text).digest("hex");
 }
 
-describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () => {
+describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", async () => {
   // =========================================================================
   // 1. jsonSha256 Edge Cases & Failure Modes
   // =========================================================================
-  describe("jsonSha256: Error handling & Edge cases", () => {
-    it("throws TypeError on BigInt (matching JSON.stringify failure mode)", () => {
+  describe("jsonSha256: Error handling & Edge cases", async () => {
+    it("throws TypeError on BigInt (matching JSON.stringify failure mode)", async () => {
       assert.throws(
         () => jsonSha256({ val: BigInt(42) }),
         (err: unknown) => err instanceof TypeError
@@ -48,7 +48,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       );
     });
 
-    it("throws TypeError on circular references (matching JSON.stringify)", () => {
+    it("throws TypeError on circular references (matching JSON.stringify)", async () => {
       const circularObj: Record<string, unknown> = { a: 1 };
       circularObj.self = circularObj;
       assert.throws(
@@ -64,7 +64,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       );
     });
 
-    it("matches JSON.stringify hash for toJSON methods, Dates, and complex subtrees", () => {
+    it("matches JSON.stringify hash for toJSON methods, Dates, and complex subtrees", async () => {
       const custom = {
         name: "test",
         toJSON() {
@@ -76,7 +76,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       assert.equal(jsonSha256(complex), sha256hex(JSON.stringify(complex)));
     });
 
-    it("handles the full Unicode spectrum identically to JSON.stringify", () => {
+    it("handles the full Unicode spectrum identically to JSON.stringify", async () => {
       const unicodeCases = [
         "Hello 🌍 world 🚀",
         "👨‍👩‍👧‍👦 complex emoji sequence",
@@ -90,7 +90,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       }
     });
 
-    it("handles control characters and escape sequences identically to JSON.stringify", () => {
+    it("handles control characters and escape sequences identically to JSON.stringify", async () => {
       const controlCases = [
         "\x00\x01\x02\x03\x04\x05\x06\x07",
         "\b\t\n\x0b\f\r\x0e\x0f",
@@ -103,7 +103,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       }
     });
 
-    it("handles sparse arrays, undefined/function/symbol, NaN/Infinity identically", () => {
+    it("handles sparse arrays, undefined/function/symbol, NaN/Infinity identically", async () => {
       const sparseArr = new Array(5);
       sparseArr[1] = "foo";
       sparseArr[3] = null;
@@ -120,7 +120,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       assert.equal(jsonSha256(weirdObject), sha256hex(JSON.stringify(weirdObject)));
     });
 
-    it("handles deeply nested structures (depth 50) without recursion overflow", () => {
+    it("handles deeply nested structures (depth 50) without recursion overflow", async () => {
       let deep: Record<string, unknown> = { leaf: "value" };
       for (let i = 0; i < 50; i++) {
         deep = { level: i, next: deep };
@@ -132,7 +132,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
   // =========================================================================
   // 2. liveZone Edge Cases & Failure Modes
   // =========================================================================
-  describe("liveZone: Edge cases, failure modes & streaming digests", () => {
+  describe("liveZone: Edge cases, failure modes & streaming digests", async () => {
     it("fails open gracefully when a message contains non-serializable data", async () => {
       const circularContent: Record<string, unknown> = { role: "tool" };
       circularContent.self = circularContent;
@@ -213,8 +213,8 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
   // =========================================================================
   // 3. hardBudget Edge Cases & Failure Modes
   // =========================================================================
-  describe("hardBudget: Multimodal, boundary & warning failure modes", () => {
-    it("preserves non-string multimodal content while compressing string content", () => {
+  describe("hardBudget: Multimodal, boundary & warning failure modes", async () => {
+    it("preserves non-string multimodal content while compressing string content", async () => {
       const body = {
         messages: [
           { role: "system", content: "You are an assistant." },
@@ -243,7 +243,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       assert.ok(result.stats);
     });
 
-    it("returns compressed:false when already within targetTokens", () => {
+    it("returns compressed:false when already within targetTokens", async () => {
       const body = {
         messages: [{ role: "user", content: "Short message." }],
       };
@@ -252,7 +252,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       assert.equal(result.stats, null);
     });
 
-    it("emits validationWarnings when preserved content prevents reaching target", () => {
+    it("emits validationWarnings when preserved content prevents reaching target", async () => {
       const body = {
         messages: [{ role: "user", content: "`preserve_code_block_that_exceeds_target`" }],
       };
@@ -269,16 +269,16 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
   // =========================================================================
   // 4. thinkingBudget Adaptive Multiplier via real entry point
   // =========================================================================
-  describe("thinkingBudget: adaptive multiplier scaling", () => {
-    function adaptiveBudgetFor(body: unknown, effort: string): number {
-      const result = applyThinkingBudget(body, {
+  describe("thinkingBudget: adaptive multiplier scaling", async () => {
+    async function adaptiveBudgetFor(body: unknown, effort: string): Promise<number> {
+      const result = (await applyThinkingBudget(body, {
         mode: ThinkingMode.ADAPTIVE,
         effortLevel: effort,
-      }) as { thinking?: { budget_tokens: number } };
+      })) as { thinking?: { budget_tokens: number } };
       return result.thinking?.budget_tokens ?? 0;
     }
 
-    it("scales multiplier for long last user message (>2000 chars) on string content", () => {
+    it("scales multiplier for long last user message (>2000 chars) on string content", async () => {
       const shortBody = {
         model: "claude-opus-4-8",
         messages: [{ role: "user", content: "x".repeat(500) }],
@@ -288,8 +288,8 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
         messages: [{ role: "user", content: "x".repeat(2500) }],
       };
 
-      const shortBudget = adaptiveBudgetFor(shortBody, "medium");
-      const longBudget = adaptiveBudgetFor(longBody, "medium");
+      const shortBudget = await adaptiveBudgetFor(shortBody, "medium");
+      const longBudget = await adaptiveBudgetFor(longBody, "medium");
 
       // Base 10240. Long last-msg adds +0.3 => ceil(10240*1.3) = 13312
       // (short stays at 1.0 => 10240, unless model caps).
@@ -297,7 +297,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       assert.ok(longBudget > shortBudget, `long budget ${longBudget} > short ${shortBudget}`);
     });
 
-    it("scales multiplier for >2000-char array content via jsonLength", () => {
+    it("scales multiplier for >2000-char array content via jsonLength", async () => {
       const longArrayBody = {
         model: "claude-opus-4-8",
         messages: [
@@ -310,31 +310,26 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
           },
         ],
       };
-      const budget = adaptiveBudgetFor(longArrayBody, "medium");
+      const budget = await adaptiveBudgetFor(longArrayBody, "medium");
       // array content length ~3000 > 2000 => multiplier 1.3
       assert.equal(budget, 10240 * 1.3);
     });
 
-    it("handles missing, empty, or null user messages without throwing", () => {
+    it("handles missing, empty, or null user messages without throwing", async () => {
       const base: Record<string, unknown> = { model: "claude-opus-4-8", messages: [] };
-      assert.doesNotThrow(() => adaptiveBudgetFor(base, "low"));
-      assert.doesNotThrow(() =>
-        adaptiveBudgetFor({ ...base, messages: [{ role: "system", content: "hi" }] }, "low")
-      );
-      assert.doesNotThrow(() =>
-        adaptiveBudgetFor({ ...base, messages: [{ role: "user", content: "" }] }, "low")
-      );
-      assert.doesNotThrow(() =>
-        adaptiveBudgetFor({ ...base, messages: [{ role: "user", content: null }] }, "low")
-      );
+      // The helper is async now: a rejection fails the test, matching doesNotThrow's intent.
+      await adaptiveBudgetFor(base, "low");
+      await adaptiveBudgetFor({ ...base, messages: [{ role: "system", content: "hi" }] }, "low");
+      await adaptiveBudgetFor({ ...base, messages: [{ role: "user", content: "" }] }, "low");
+      await adaptiveBudgetFor({ ...base, messages: [{ role: "user", content: null }] }, "low");
     });
   });
 
   // =========================================================================
   // 5. stats.ts exact-vs-heuristic boundary (50k chars)
   // =========================================================================
-  describe("estimateCompressionTokens: boundary threshold behavior", () => {
-    it("computes bounded estimates under and over the 50k-char threshold", () => {
+  describe("estimateCompressionTokens: boundary threshold behavior", async () => {
+    it("computes bounded estimates under and over the 50k-char threshold", async () => {
       const underBoundary = {
         messages: [{ role: "user", content: "hello world ".repeat(3000) }], // ~36k chars
       };
@@ -350,7 +345,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       assert.ok(estOver > estUnder, "larger payload has larger token count");
     });
 
-    it("strips base64 data URIs embedded in arbitrary strings (tool-output screenshot)", () => {
+    it("strips base64 data URIs embedded in arbitrary strings (tool-output screenshot)", async () => {
       // A base64 screenshot embedded in a tool-output JSON *string* is NOT a structured
       // image block, but must not inflate the token estimate either. Prior to the fix,
       // charTokensOf counted the raw string length → ~200KB img inflated the estimate
@@ -377,8 +372,8 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
   // =========================================================================
   // 6. codexResponses oversized-body token guard (>50k chars → heuristic)
   // =========================================================================
-  describe("codexResponses: oversized tool-output token estimate stays bounded", () => {
-    it("compresses a >50k-char eligible tool output without inflating the token estimate", () => {
+  describe("codexResponses: oversized tool-output token estimate stays bounded", async () => {
+    it("compresses a >50k-char eligible tool output without inflating the token estimate", async () => {
       // Pretty-printed JSON (>50k chars with whitespace to strip, but under the
       // 512KB maxCandidateBytes cap). minifyJson removes the whitespace so the
       // engine compresses it, and countCodexTokensForBody must engage the >50k
@@ -423,7 +418,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       );
     });
 
-    it("does not inflate originalTokens for oversized output embedding a base64 image", () => {
+    it("does not inflate originalTokens for oversized output embedding a base64 image", async () => {
       // countCodexTokensForBody's oversized branch must strip base64 data URIs before the
       // char heuristic, matching countTextTokens(JSON.stringify(body)) semantics. Otherwise a
       // large embedded screenshot (~5x-10x raw length vs true tokens) inflates originalTokens
@@ -472,7 +467,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       assert.ok(result.stats.originalTokens > 0, "still a positive token estimate");
     });
 
-    it("does not allocate a giant exact tokenizer string for oversized non-string bodies", () => {
+    it("does not allocate a giant exact tokenizer string for oversized non-string bodies", async () => {
       // Non-tool, non-string message with a huge nested object still routes through
       // the jsonLength guard in countCodexTokensForBody (heuristic), not a huge exact stringify.
       const bigBlob = {
@@ -489,8 +484,8 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
   // =========================================================================
   // 7. streamPayloadCollector Exact Byte-Limit Accounting via jsonLength
   // =========================================================================
-  describe("streamPayloadCollector: exact byte-limit accounting", () => {
-    it("collects a bounded subset within maxBytes using jsonLength", () => {
+  describe("streamPayloadCollector: exact byte-limit accounting", async () => {
+    it("collects a bounded subset within maxBytes using jsonLength", async () => {
       const collector = createStructuredSSECollector({
         maxEvents: 100,
         maxBytes: 200,
@@ -510,7 +505,7 @@ describe("Memory Mitigations — Comprehensive Edge Cases & Failure Modes", () =
       assert.ok(totalBytes <= 200, `totalBytes ${totalBytes} <= maxBytes 200`);
     });
 
-    it("does not exceed maxEvents even when individual events are tiny", () => {
+    it("does not exceed maxEvents even when individual events are tiny", async () => {
       const collector = createStructuredSSECollector({
         maxEvents: 5,
         maxBytes: 100000,

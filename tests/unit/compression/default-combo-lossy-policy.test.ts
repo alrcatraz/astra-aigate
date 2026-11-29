@@ -56,7 +56,7 @@ test.after(async () => {
 // Legacy settings: stacked default mode with the stored built-in rtk+caveman stacked pipeline.
 // That is the state in which chatCore swaps in the default compression combo's pipeline.
 async function storeLegacyStackedSettings() {
-  await compressionDb.updateCompressionSettings({
+  await await compressionDb.updateCompressionSettings({
     enabled: true,
     defaultMode: "stacked",
     autoTriggerTokens: 0,
@@ -71,7 +71,7 @@ async function storeLegacyStackedSettings() {
 }
 
 async function sendRepeatedToolOutput(compressionHeader?: string) {
-  const connection = await providersDb.createProviderConnection({
+  const connection = await await providersDb.createProviderConnection({
     provider: "openai",
     apiKey: "test-key",
     isActive: true,
@@ -135,7 +135,7 @@ test("a request without a compression header runs the seeded default combo's saf
 
 test("a request without a compression header drops lossy steps added to the default combo", async () => {
   await storeLegacyStackedSettings();
-  const edited = await compressionCombosDb.setEngineInDefaultCombo("rtk", true);
+  const edited = await await compressionCombosDb.setEngineInDefaultCombo("rtk", true);
   assert.ok(
     edited?.pipeline.some((step) => step.engine === "rtk"),
     "rtk should join the combo"
@@ -149,7 +149,7 @@ test("a request without a compression header drops lossy steps added to the defa
 
 test("allow-lossy still runs the lossy steps of an edited default combo", async () => {
   await storeLegacyStackedSettings();
-  await compressionCombosDb.setEngineInDefaultCombo("rtk", true);
+  await await compressionCombosDb.setEngineInDefaultCombo("rtk", true);
 
   const { toolContent, debugLines } = await sendRepeatedToolOutput("allow-lossy");
   console.error(
@@ -165,7 +165,7 @@ test("allow-lossy still runs the lossy steps of an edited default combo", async 
 
 test("a named combo chosen by the compression header is not replaced by the default combo", async () => {
   await storeLegacyStackedSettings();
-  await compressionCombosDb.createCompressionCombo({
+  await await compressionCombosDb.createCompressionCombo({
     name: "RTK only",
     pipeline: [{ engine: "rtk", intensity: "standard" }],
   });
@@ -183,7 +183,7 @@ const LONG_TOOL_RESULT = Array.from({ length: 160 }, (_, i) => `row ${i}: value-
 );
 
 async function sendPastToolResult(compressionHeader?: string, toolResult = LONG_TOOL_RESULT) {
-  const connection = await providersDb.createProviderConnection({
+  const connection = await await providersDb.createProviderConnection({
     provider: "openai",
     apiKey: "sk-test-not-real",
     isActive: true,
@@ -266,7 +266,7 @@ const PRODUCTION_CONTEXT_BUDGET = {
 } as const;
 
 async function storeEnginesMapSettings() {
-  await compressionDb.updateCompressionSettings({
+  await await compressionDb.updateCompressionSettings({
     enabled: true,
     defaultMode: "stacked",
     autoTriggerTokens: 0,
@@ -286,7 +286,9 @@ for (const [label, store] of [
     "legacy default combo",
     async () => {
       await storeLegacyStackedSettings();
-      await compressionDb.updateCompressionSettings({ contextBudget: PRODUCTION_CONTEXT_BUDGET });
+      await await compressionDb.updateCompressionSettings({
+        contextBudget: PRODUCTION_CONTEXT_BUDGET,
+      });
     },
   ],
   ["panel engines map", storeEnginesMapSettings],

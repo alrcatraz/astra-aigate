@@ -66,57 +66,57 @@ function baseConfig(overrides: Partial<CompressionConfig> = {}): CompressionConf
   };
 }
 
-describe("#8056 headroom minRows persistence", () => {
-  it("schema accepts Lite proactive tool-result truncation detail", () => {
+describe("#8056 headroom minRows persistence", async () => {
+  it("schema accepts Lite proactive tool-result truncation detail", async () => {
     const result = compressionSettingsUpdateSchema.safeParse({
       lite: { compressToolResults: false },
     });
     assert.equal(result.success, true, JSON.stringify(result.error?.issues));
   });
 
-  it("schema rejects a non-boolean Lite proactive tool-result truncation detail", () => {
+  it("schema rejects a non-boolean Lite proactive tool-result truncation detail", async () => {
     const result = compressionSettingsUpdateSchema.safeParse({
       lite: { compressToolResults: "no" },
     });
     assert.equal(result.success, false);
   });
 
-  it("schema accepts Lite maxToolLength", () => {
+  it("schema accepts Lite maxToolLength", async () => {
     const result = compressionSettingsUpdateSchema.safeParse({
       lite: { compressToolResults: true, maxToolLength: 8000 },
     });
     assert.equal(result.success, true, JSON.stringify(result.error?.issues));
   });
 
-  it("schema rejects a string Lite maxToolLength", () => {
+  it("schema rejects a string Lite maxToolLength", async () => {
     const result = compressionSettingsUpdateSchema.safeParse({
       lite: { maxToolLength: "8000" },
     });
     assert.equal(result.success, false);
   });
 
-  it("schema rejects a Lite maxToolLength below 256", () => {
+  it("schema rejects a Lite maxToolLength below 256", async () => {
     const result = compressionSettingsUpdateSchema.safeParse({
       lite: { maxToolLength: 10 },
     });
     assert.equal(result.success, false);
   });
 
-  it("schema accepts null Lite maxToolLength to clear a stored cap", () => {
+  it("schema accepts null Lite maxToolLength to clear a stored cap", async () => {
     const result = compressionSettingsUpdateSchema.safeParse({
       lite: { compressToolResults: true, maxToolLength: null },
     });
     assert.equal(result.success, true, JSON.stringify(result.error?.issues));
   });
 
-  it("schema accepts headroom.minRows=5", () => {
+  it("schema accepts headroom.minRows=5", async () => {
     const result = compressionSettingsUpdateSchema.safeParse({
       headroom: { minRows: 5 },
     });
     assert.equal(result.success, true, JSON.stringify(result.error?.issues));
   });
 
-  it("schema rejects minRows below 2", () => {
+  it("schema rejects minRows below 2", async () => {
     const result = compressionSettingsUpdateSchema.safeParse({
       headroom: { minRows: 1 },
     });
@@ -135,7 +135,7 @@ describe("#8056 headroom minRows persistence", () => {
     assert.equal(reread.headroom?.minRows, 5);
   });
 
-  it("headroom engine applies with stepConfig.minRows=5 on a 5-row array", () => {
+  it("headroom engine applies with stepConfig.minRows=5 on a 5-row array", async () => {
     const json = JSON.stringify(makeRows(5));
     const body = {
       messages: [{ role: "user", content: json }],
@@ -149,7 +149,7 @@ describe("#8056 headroom minRows persistence", () => {
     assert.equal(withFive.compressed, true, "minRows=5 should compact a 5-row array");
   });
 
-  it("stacked pipeline merges settings.headroom.minRows into headroom stepConfig", () => {
+  it("stacked pipeline merges settings.headroom.minRows into headroom stepConfig", async () => {
     const json = JSON.stringify(makeRows(5));
     const body = {
       messages: [{ role: "user", content: json }],
