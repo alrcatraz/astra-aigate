@@ -3,6 +3,47 @@
 All notable changes to **astra-aigate** are documented here.
 Version line continues from the OmniRoute seed (v3.8.50).
 
+## [0.7.4] — Prefix-cache-preserving compression sync (2026-11-30)
+
+The upstream v3.8.55 compression subsystem landed on the async database layer,
+and the cache-hit collapse around it got fixed at the root: compaction that
+rewrites the request prefix destroys upstream prompt caching, so the reactive
+head-drop is now anchored and quantised (16-message buckets, no per-turn
+numbers in the summary line) and the sent prompt stays byte-identical inside a
+bucket. Measured on consecutive compressed requests, cache read went from 1.3%
+to 99.9%. The compression engines stay off by design: with tool-output
+truncation removed they only save ~0.1%, which is not worth risking a cache
+that costs 10-100x more to re-buy. Cost effect (same window, official rates):
+fresh input -26%, spend -22%.
+
+### Added
+
+- Upstream v3.8.55 compression port: the post-translation OmniGlyph stage, the
+  combo policy (request header wins, lossy policy applies to operator layers),
+  the measured image-transport allowlist and the live-zone cache-protection
+  lane.
+
+### Fixed
+
+- `protectOpenCodePrefix` was referenced but never bound, so every compression
+  run failed non-fatally and nothing actually compressed.
+- `/api/compression/retrieve` never awaited the async block lookup and
+  returned a production 500.
+- The Auto-Clarity toggle never reached `applyOutputStyles`, so styles were
+  dropped on security-topic turns even with the bypass off.
+- Flat-rate providers booked dollar savings they cannot bill
+  (`flatRateAsZero`), and `recordCacheStats` rejections escaped their own
+  try/catch as unhandled rejections.
+- The compression settings panel printed raw i18n keys for `i-have-adhd`,
+  `antislop-ui` and `antislop-copy`; the panel now falls back to the catalog
+  text in all 43 locales, with en/zh-CN/vi translated.
+
+### Changed
+
+- `package.json` version is the single source for the sidebar display
+  (`APP_CONFIG.version`); bumped to 0.7.4 so the Web UI stops showing a stale
+  release.
+
 ## [0.6.10] — Per-model cutoffs are configurable from the dashboard (2026-10-28)
 
 The quota-cutoff modal listed only the windows that had a live percentage, so the
