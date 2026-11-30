@@ -609,42 +609,98 @@ function compressThinking(messages: Record<string, unknown>[]) {
 
 // ─── Layer 3: Aggressive Purification ───────────────────────────────────────
 
+/**
+ * Bucket width (in messages) for the quantised head-drop. See `purifyHistory`.
+ * Override with `COMPRESSION_ANCHOR_QUANTUM`.
+ */
+function anchorQuantum(): number {
+  if (process.env.COMPRESSION_ANCHORED_PURIFY === "false") return 1;
+  const raw = Number(process.env.COMPRESSION_ANCHOR_QUANTUM);
+  if (Number.isFinite(raw) && raw >= 1) return Math.floor(raw);
+  return 16;
+}
+
+/**
+ * Drop messages from the head until the prompt fits, but QUANTISE the drop
+ * boundary so it stays put across turns.
+ *
+ * Why this exists: the previous implementation kept `nonSystem.slice(-keep)` — a
+ * SLIDING window. Every appended message shifted its first element, so the prompt
+ * sent upstream changed at its very first token each turn and an upstream prefix
+ * cache (automatic prompt caching, `cache_control` breakpoints, …) could never
+ * hit: measured 6–24% versus 95%+ when talking to the provider directly. Fitting
+ * as tightly as possible is not enough either — the retained window then rests at
+ * the ceiling and one new message re-slides it. Rounding the drop up to a bucket
+ * boundary means the SENT prompt stays byte-identical for a whole bucket's worth
+ * of appended messages, so the cache keeps hitting; it jumps at most once per
+ * bucket. The cost is a bounded extra trim (≤ Quantum−1 messages), vetoed when it
+ * would starve the context.
+ */
 function purifyHistory(messages: Record<string, unknown>[], targetTokens: number) {
-  // Keep system message(s) and the last N message pairs
   const system = messages.filter((m) => m.role === "system" || m.role === "developer");
   const nonSystem = messages.filter((m) => m.role !== "system" && m.role !== "developer");
 
-  // Binary search for how many messages to keep from the end
-  let keep = nonSystem.length;
-  while (keep > 2) {
-    let candidate = [...system, ...nonSystem.slice(-keep)];
+  const buildCandidate = (drop: number) => {
+    let candidate = [...system, ...nonSystem.slice(drop)];
     candidate = fixToolPairs(candidate);
     candidate = fixToolAdjacency(candidate);
     // Re-run pair fix: fixToolAdjacency may have stripped tool_use blocks, leaving
     // orphan tool_results that Claude rejects ("tool_result without preceding tool_use").
     candidate = fixToolPairs(candidate);
     candidate = stripTrailingAssistantOrphanToolUse(candidate);
-    // #8594: measure the candidate structure directly so image-bearing turns are not
-    // over-counted and pruned during the binary search.
-    const tokens = estimateTokens(candidate);
-    if (tokens <= targetTokens) break;
-    keep = Math.max(2, Math.floor(keep * 0.7)); // Drop 30% each iteration
+    return candidate;
+  };
+
+  // Keep at least the last two non-system messages (a user/assistant tail).
+  const maxDrop = Math.max(0, nonSystem.length - 2);
+
+  // O(1) approximation via per-message token sums; the chosen boundary is then
+  // re-measured exactly against the hard target.
+  const perMsg = nonSystem.map((m) => estimateTokens(m));
+  const suffix = new Array<number>(perMsg.length + 1).fill(0);
+  for (let i = perMsg.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + perMsg[i];
+  const systemTokens = estimateTokens(system);
+  const approx = (drop: number) => systemTokens + suffix[drop];
+
+  // Smallest head-drop that fits the target (token count is monotone in `drop`).
+  let dMin = maxDrop;
+  if (maxDrop > 0 && approx(maxDrop) <= targetTokens) {
+    let lo = 0;
+    let hi = maxDrop;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (approx(mid) <= targetTokens) hi = mid;
+      else lo = mid + 1;
+    }
+    dMin = lo;
   }
 
-  let result = [...system, ...nonSystem.slice(-keep)];
-  result = fixToolPairs(result);
-  result = fixToolAdjacency(result);
-  // Re-run pair fix to drop any tool_result whose matching tool_use was removed by
-  // fixToolAdjacency (discussion #2410 — orphan tool_result -> upstream 400).
-  result = fixToolPairs(result);
-  result = stripTrailingAssistantOrphanToolUse(result);
+  // Quantise upward so the boundary holds still across turns. Veto the deeper drop
+  // if it would starve the context (small budgets + large messages).
+  let drop = dMin;
+  const quantum = anchorQuantum();
+  if (quantum > 1 && dMin > 0) {
+    const quantised = Math.min(maxDrop, Math.ceil(dMin / quantum) * quantum);
+    if (quantised > dMin && approx(quantised) >= Math.floor(targetTokens * 0.4)) {
+      drop = quantised;
+    }
+  }
 
-  // Add summary of dropped messages
-  if (keep < nonSystem.length) {
-    const dropped = nonSystem.length - keep;
+  // Exact verification — the approximation ignores pair-fixing effects.
+  let guard = 0;
+  while (drop < maxDrop && estimateTokens(buildCandidate(drop)) > targetTokens && guard++ < 64) {
+    drop += 1;
+  }
+
+  const result = buildCandidate(drop);
+
+  // Stable marker text: it MUST NOT embed the dropped count. A per-turn number
+  // would rewrite this line every request and invalidate every cacheable token
+  // after it — the very thing this function is trying to preserve.
+  if (drop > 0) {
     result.splice(system.length, 0, {
       role: "system",
-      content: `[Context compressed: ${dropped} earlier messages removed to fit context window]`,
+      content: "[Context compressed: earlier messages removed to fit context window]",
     });
   }
 
