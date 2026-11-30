@@ -1,0 +1,2 @@
+# keeps vendor/ in the build context for the Dockerfile COPY (the real
+# tls-client .so stays local/untracked; CI falls back to the network fetch)
