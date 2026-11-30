@@ -56,9 +56,12 @@ function hasImporter(mod: string, roots: string[]): boolean {
   const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const patterns = [
     // static: from "…/db/<mod>"
-    new RegExp(`from\\s+['""][^'"]+/db/${escaped}['"]`),
+    // static: from "…/db/<mod>" (ESM specifiers may carry an explicit .ts/.js suffix)
+    new RegExp(`from\\s+['"][^'"]+/db/${escaped}(?:\\.(?:ts|tsx|js|mjs|cjs))?['"]`),
     // dynamic: import("…/db/<mod>") or require("…/db/<mod>")
-    new RegExp(`(?:import|require)\\s*\\(\\s*['""][^'"]+/db/${escaped}['"]`),
+    new RegExp(
+      `(?:import|require)\\s*\\(\\s*['"][^'"]+/db/${escaped}(?:\\.(?:ts|tsx|js|mjs|cjs))?['"]`
+    ),
     // dynamic template: import(`…/db/<mod>.ts`) — bin/cli/runtime.mjs uses template literals
     new RegExp(`import\\s*\\(\`[^'"\`]+/db/${escaped}\\.ts\`\\)`),
     // relative import within db/: from "./<mod>" or from "./<mod>"
@@ -121,13 +124,14 @@ test("INTENTIONALLY_INTERNAL is exported from check-db-rules.mjs", () => {
   assert.ok(INTENTIONALLY_INTERNAL.size > 0, "INTENTIONALLY_INTERNAL must not be empty");
 });
 
-test("INTENTIONALLY_INTERNAL contains the expected 39 audited modules", () => {
+test("INTENTIONALLY_INTERNAL contains the expected 40 audited modules", () => {
   const expected = [
     "_rowTypes",
     "accessTokens",
     "apiKeyColumnFallbacks",
     "apiKeyUsageLimitFields",
     "caseMapping",
+    "ccrBlocks",
     "cleanup",
     "cliToolState",
     "comboForecast",
