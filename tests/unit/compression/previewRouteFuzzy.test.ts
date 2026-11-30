@@ -18,22 +18,25 @@ function makeReq(body: unknown) {
 }
 test.beforeEach(async () => {
   await core.resetDbInstanceDrained();
+  // Migration barrier: settle the async migration timer before the route reads settings.
   core.getDbInstance();
   await core.awaitDbMigrations();
 });
-test.after(async () => {
-  await core.resetDbInstanceDrained();
-  rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+test.after(() => {
+  core.resetDbInstance();
+  rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const A = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho";
 
 test("fuzzyDedup flag drives the session-dedup lane to produce a CCR marker", async () => {
-  const res = await route.POST(
+  const res = await await route.POST(
     makeReq({
       messages: [
         { role: "user", content: A },
         { role: "user", content: A + " sigma" },
+        // The live (current) turn is never rewritten, so close it with an assistant message.
+        { role: "assistant", content: "acknowledged" },
       ],
       engineId: "session-dedup",
       fuzzyDedup: { enabled: true },
@@ -45,7 +48,7 @@ test("fuzzyDedup flag drives the session-dedup lane to produce a CCR marker", as
 });
 
 test("malformed fuzzyDedup is rejected (field is in the schema, not stripped)", async () => {
-  const res = await route.POST(
+  const res = await await route.POST(
     makeReq({
       messages: [{ role: "user", content: "x" }],
       engineId: "session-dedup",

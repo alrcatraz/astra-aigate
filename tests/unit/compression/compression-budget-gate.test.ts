@@ -20,7 +20,7 @@ const BASELINE_PATH = path.join(
   "../../../scripts/check/compression-budget-baseline.json"
 );
 
-describe("compression budget gate (F2.4 / N4 ratchet)", () => {
+describe("compression budget gate (F2.4 / N4 ratchet)", async () => {
   it("the committed baseline matches the current benchmark (not stale, no regression)", async () => {
     const baselines = JSON.parse(fs.readFileSync(BASELINE_PATH, "utf8")) as Record<
       string,

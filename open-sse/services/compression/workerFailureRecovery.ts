@@ -1,5 +1,5 @@
-import { sanitizeErrorMessage } from "../../utils/error.ts";
-import { notifyCompressionFailOpen } from "./compressionWorkerPool.ts";
+import { sanitizeErrorMessage } from "../../utils/errorSanitization.ts";
+import { notifyCompressionFailOpen } from "./failOpenNotifier.ts";
 
 /**
  * Report a compression-worker fault and decide whether retrying the pipeline on

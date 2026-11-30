@@ -8,9 +8,7 @@ const tmpDir = mkdtempSync(join(tmpdir(), "omniroute-test-"));
 process.env.DATA_DIR = tmpDir;
 
 const core = await import("../../../src/lib/db/core.ts");
-await core.resetDbInstanceDrained();
-core.getDbInstance();
-await core.awaitDbMigrations();
+core.resetDbInstance();
 const { insertCompressionAnalyticsRow, getCompressionAnalyticsSummary } =
   await import("../../../src/lib/db/compressionAnalytics.ts");
 const { attachCompressionUsageReceipt } =
@@ -44,7 +42,7 @@ describe("compressionAnalytics", () => {
 
   after(() => {
     core.closeDbInstance();
-    rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("empty table returns zeroed summary", async () => {
@@ -93,7 +91,7 @@ describe("compressionAnalytics", () => {
     assert.equal(summary.totalRequests, 1);
   });
 
-  it("stores all RTK raw output pointers when provided", () => {
+  it("stores all RTK raw output pointers when provided", async () => {
     insertCompressionAnalyticsRow({
       timestamp: new Date().toISOString(),
       mode: "rtk",

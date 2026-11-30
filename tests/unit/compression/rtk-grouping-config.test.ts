@@ -20,21 +20,19 @@ const { getCompressionSettings, updateCompressionSettings } =
   await import("../../../src/lib/db/compression.ts");
 
 describe("RTK grouping config persistence (R5)", () => {
-  beforeEach(async () => {
-    await core.resetDbInstanceDrained();
-    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  beforeEach(() => {
+    core.resetDbInstance();
+    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
-    core.getDbInstance();
-    await core.awaitDbMigrations();
   });
 
-  afterEach(async () => {
-    await core.resetDbInstanceDrained();
+  afterEach(() => {
+    core.resetDbInstance();
   });
 
-  after(async () => {
-    await core.resetDbInstanceDrained();
-    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  after(() => {
+    core.resetDbInstance();
+    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (ORIGINAL_DATA_DIR === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = ORIGINAL_DATA_DIR;
   });
@@ -56,11 +54,9 @@ describe("RTK grouping config persistence (R5)", () => {
     assert.equal(settings.rtkConfig.groupingThreshold, 7);
 
     // Survives a fresh read (not just the write-path return value).
-    await core.resetDbInstanceDrained();
+    core.resetDbInstance();
     const reread = await getCompressionSettings();
     assert.equal(reread.rtkConfig.enableGrouping, true);
     assert.equal(reread.rtkConfig.groupingThreshold, 7);
-    core.getDbInstance();
-    await core.awaitDbMigrations();
   });
 });

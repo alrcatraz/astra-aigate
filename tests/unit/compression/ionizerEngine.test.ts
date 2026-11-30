@@ -12,7 +12,7 @@ const bigArray = JSON.stringify(Array.from({ length: 400 }, (_, i) => ({ i, v: `
 test("ionizer enabled: oversized homogeneous array → inline sample + recoverable CCR marker", async () => {
   resetCcrStore();
   const body = { messages: [{ role: "user", content: bigArray }] };
-  const res = await ionizerEngine.apply(body, { stepConfig: {}, principalId: "p1" });
+  const res = ionizerEngine.apply(body, { stepConfig: {}, principalId: "p1" });
   assert.equal(res.compressed, true);
   const content = (res.body.messages as Array<{ content: string }>)[0].content;
   assert.match(
@@ -20,20 +20,17 @@ test("ionizer enabled: oversized homogeneous array → inline sample + recoverab
     /\[ionizer: kept \d+\/400 rows; full → CCR retrieve hash=[0-9a-f]{24} chars=\d+\]$/
   );
   const hash = content.match(/hash=([0-9a-f]{24})/)![1];
-  assert.equal(retrieveBlock(hash, "p1"), bigArray);
+  assert.equal(await retrieveBlock(hash, "p1"), bigArray);
 });
 
 test("ionizer disabled via enabled:false → no-op", async () => {
   resetCcrStore();
   const body = { messages: [{ role: "user", content: bigArray }] };
-  const res = await ionizerEngine.apply(body, {
-    stepConfig: { enabled: false },
-    principalId: "p1",
-  });
+  const res = ionizerEngine.apply(body, { stepConfig: { enabled: false }, principalId: "p1" });
   assert.equal(res.compressed, false);
 });
 
-test("small array / non-array / non-homogeneous → no-op", () => {
+test("small array / non-array / non-homogeneous → no-op", async () => {
   resetCcrStore();
   const small = { messages: [{ role: "user", content: JSON.stringify([{ a: 1 }, { a: 2 }]) }] };
   assert.equal(ionizerEngine.apply(small, { stepConfig: {} }).compressed, false);
@@ -43,7 +40,7 @@ test("small array / non-array / non-homogeneous → no-op", () => {
   assert.equal(ionizerEngine.apply(mixed, { stepConfig: {} }).compressed, false);
 });
 
-test("engine declares sampling:true and is registered", () => {
+test("engine declares sampling:true and is registered", async () => {
   assert.equal(ionizerEngine.sampling, true);
   assert.equal(ionizerEngine.id, "ionizer");
 });

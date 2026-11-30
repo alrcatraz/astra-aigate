@@ -87,6 +87,16 @@ export async function withMcpHttpAuthContext<T>(
 // ── MCP scope enforcement config (moved from server.ts) ────────────────────
 
 export const MCP_ENFORCE_SCOPES = process.env.OMNIROUTE_MCP_ENFORCE_SCOPES === "true";
+/**
+ * Whether the current async scope is an HTTP/SSE MCP request (vs stdio).
+ * Port of upstream #15159: lets the caller-identity resolver treat the env key
+ * as a stdio-only fallback instead of a silent substitute for a missing HTTP
+ * caller identity.
+ */
+export function hasMcpHttpAuthContext(): boolean {
+  return mcpHttpAuthContext.getStore() !== undefined;
+}
+
 export const MCP_ALLOWED_SCOPES = new Set(
   (process.env.OMNIROUTE_MCP_SCOPES || "")
     .split(",")

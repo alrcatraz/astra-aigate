@@ -85,9 +85,9 @@ describe("llmCompressorEngine (T05/C3)", () => {
     assert.equal(out.compressed, false);
   });
 
-  it("sync apply is always a no-op pass-through", async () => {
+  it("sync apply is always a no-op pass-through", () => {
     const input = body([{ role: "user", content: "anything" }]);
-    const out = await llmCompressorEngine.apply(input);
+    const out = llmCompressorEngine.apply(input);
     assert.equal(out.compressed, false);
     assert.equal(out.body, input);
   });

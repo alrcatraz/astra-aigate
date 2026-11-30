@@ -40,7 +40,31 @@ const SMALL_TEXT = "Short content that should NOT be compressed.";
 const SYSTEM_TEXT = "You are a helpful assistant with system instructions.";
 
 function makeBody(messages: Array<{ role: string; content: string }>) {
-  return { model: "gpt-4", messages };
+  // #7746 follow-up: CCR now only compresses for callers that can reach
+  // omniroute_ccr_retrieve. These tests exercise the compression/marker logic
+  // itself, so advertise the retrieve tool to pass the caller gate.
+  return {
+    model: "gpt-4",
+    messages,
+    tools: [{ type: "function", function: { name: "omniroute_ccr_retrieve" } }],
+  };
+}
+
+// When the retrieve tool is advertised, a successful compression also injects a
+// leading [CCR protocol] system instruction, so the compressed user block is no
+// longer necessarily messages[0]. Return the content of the message that carries
+// the CCR retrieve marker (falls back to messages[0] when none is present).
+function markerContent(messages: Array<{ role: string; content: unknown }>): string {
+  const hit = messages.find(
+    (m) =>
+      typeof m.content === "string" &&
+      /\[CCR retrieve hash=[0-9a-f]{24} chars=\d+\]/.test(m.content)
+  );
+  return typeof hit?.content === "string"
+    ? hit.content
+    : typeof messages[0]?.content === "string"
+      ? (messages[0].content as string)
+      : "";
 }
 
 // ─── tests ────────────────────────────────────────────────────────────────────
@@ -51,7 +75,7 @@ describe("ccr engine", () => {
     registerBuiltinCompressionEngines();
   });
 
-  it("is registered and retrievable by id", () => {
+  it("is registered and retrievable by id", async () => {
     const engine = getCompressionEngine("ccr");
     assert.ok(engine, "getCompressionEngine('ccr') must return the engine");
     assert.equal(engine.id, "ccr");
@@ -66,12 +90,12 @@ describe("ccr engine", () => {
   it("replaces a large block with a CCR marker", async () => {
     resetCcrStore();
     const body = makeBody([{ role: "user", content: LARGE_TEXT }]);
-    const result = await ccrEngine.apply(body as Record<string, unknown>);
+    const result = ccrEngine.apply(body as Record<string, unknown>);
 
     assert.equal(result.compressed, true, "should report compressed=true");
 
     const messages = result.body.messages as Array<{ role: string; content: string }>;
-    const content = messages[0].content;
+    const content = markerContent(messages);
 
     // Marker must be present
     assert.match(
@@ -83,19 +107,23 @@ describe("ccr engine", () => {
     // Original large text must be gone
     assert.ok(!content.includes(LARGE_TEXT), "original large block text must be replaced");
 
-    // Body must be shorter
-    const originalLen = JSON.stringify(body).length;
-    const compressedLen = JSON.stringify(result.body).length;
-    assert.ok(compressedLen < originalLen, "compressed body must be shorter than original");
+    // The marker-bearing message must be shorter than the original block. (The
+    // total body also carries the injected [CCR protocol] instruction — a
+    // deliberate, one-time cost for retrievability — so we compare the replaced
+    // block against the original block, which is the compression property.)
+    assert.ok(
+      content.length < LARGE_TEXT.length,
+      "the replaced block must be shorter than the original text"
+    );
   });
 
   it("stores and retrieves the verbatim block by hash", async () => {
     resetCcrStore();
     const body = makeBody([{ role: "user", content: LARGE_TEXT }]);
-    const result = await ccrEngine.apply(body as Record<string, unknown>);
+    const result = ccrEngine.apply(body as Record<string, unknown>);
 
     const messages = result.body.messages as Array<{ role: string; content: string }>;
-    const content = messages[0].content;
+    const content = markerContent(messages);
 
     // Extract hash from marker
     const match = content.match(/\[CCR retrieve hash=([0-9a-f]{24}) chars=\d+\]/);
@@ -103,7 +131,7 @@ describe("ccr engine", () => {
     const hash = match[1];
 
     // Retrieve the block
-    const retrieved = retrieveBlock(hash);
+    const retrieved = await retrieveBlock(hash);
     assert.ok(retrieved !== null, "retrieveBlock must return the stored block");
     assert.equal(retrieved, LARGE_TEXT, "retrieved block must equal the original verbatim text");
   });
@@ -111,7 +139,7 @@ describe("ccr engine", () => {
   it("does NOT compress small blocks (below minChars threshold)", async () => {
     resetCcrStore();
     const body = makeBody([{ role: "user", content: SMALL_TEXT }]);
-    const result = await ccrEngine.apply(body as Record<string, unknown>);
+    const result = ccrEngine.apply(body as Record<string, unknown>);
 
     assert.equal(result.compressed, false, "small text should NOT be compressed");
 
@@ -122,7 +150,7 @@ describe("ccr engine", () => {
   it("does NOT compress system messages", async () => {
     resetCcrStore();
     const body = makeBody([{ role: "system", content: SYSTEM_TEXT + " ".repeat(700) }]);
-    const result = await ccrEngine.apply(body as Record<string, unknown>);
+    const result = ccrEngine.apply(body as Record<string, unknown>);
 
     assert.equal(result.compressed, false, "system messages must NOT be compressed");
 
@@ -142,7 +170,7 @@ describe("ccr engine", () => {
     // So 601 chars → 48 char marker = savings, so this WILL compress
     // To test "not shorter", we'd need a tiny text — but that's already handled by minChars.
     // This test just confirms a borderline-large block compresses fine.
-    const result = await ccrEngine.apply(body as Record<string, unknown>);
+    const result = ccrEngine.apply(body as Record<string, unknown>);
     // Since 601 > 600 (default min), it should compress
     assert.equal(result.compressed, true, "text above minChars should compress");
   });
@@ -150,10 +178,10 @@ describe("ccr engine", () => {
   it("feedback: shouldSkipCompression returns true after enough retrievals", async () => {
     resetCcrStore();
     const body = makeBody([{ role: "user", content: LARGE_TEXT }]);
-    const result = await ccrEngine.apply(body as Record<string, unknown>);
+    const result = ccrEngine.apply(body as Record<string, unknown>);
 
     const messages = result.body.messages as Array<{ role: string; content: string }>;
-    const content = messages[0].content;
+    const content = markerContent(messages);
     const match = content.match(/\[CCR retrieve hash=([0-9a-f]{24}) chars=\d+\]/);
     assert.ok(match, "marker must be present");
     const hash = match[1];
@@ -174,9 +202,9 @@ describe("ccr engine", () => {
     );
   });
 
-  it("retrieveBlock returns null for unknown hash", () => {
+  it("retrieveBlock returns null for unknown hash", async () => {
     resetCcrStore();
-    const result = retrieveBlock("000000000000000000000000");
+    const result = await retrieveBlock("000000000000000000000000");
     assert.equal(result, null, "unknown hash must return null");
   });
 
@@ -193,22 +221,27 @@ describe("ccr engine", () => {
           ],
         },
       ],
+      // Advertise the retrieve tool so the #7746 caller gate lets compression run.
+      tools: [{ type: "function", function: { name: "omniroute_ccr_retrieve" } }],
     };
 
-    const result = await ccrEngine.apply(body as Record<string, unknown>);
+    const result = ccrEngine.apply(body as Record<string, unknown>);
     assert.equal(result.compressed, true, "multipart message with large text-part should compress");
 
     const messages = result.body.messages as Array<{
       role: string;
       content: Array<{ type: string; text: string }>;
     }>;
-    const largePart = messages[0].content[0];
+    // A leading [CCR protocol] instruction may be injected, so locate the
+    // multipart (array-content) user message rather than assuming index 0.
+    const multipart = messages.find((m) => Array.isArray(m.content))!;
+    const largePart = multipart.content[0];
     assert.ok(
       largePart.text.match(/\[CCR retrieve hash=[0-9a-f]{24} chars=\d+\]/),
       "large text part must be replaced by a CCR marker"
     );
     // Small part untouched
-    const smallPart = messages[0].content[1];
+    const smallPart = multipart.content[1];
     assert.equal(smallPart.text, "and a small follow-up");
   });
 });
@@ -218,20 +251,20 @@ describe("ccr MCP retrieve handler (pure function)", () => {
     resetCcrStore();
 
     const body = makeBody([{ role: "user", content: LARGE_TEXT }]);
-    const result = await ccrEngine.apply(body as Record<string, unknown>);
+    const result = ccrEngine.apply(body as Record<string, unknown>);
     const messages = result.body.messages as Array<{ role: string; content: string }>;
-    const match = messages[0].content.match(/\[CCR retrieve hash=([0-9a-f]{24}) chars=\d+\]/);
+    const match = markerContent(messages).match(/\[CCR retrieve hash=([0-9a-f]{24}) chars=\d+\]/);
     assert.ok(match, "marker must be present");
     const hash = match[1];
 
-    const handlerResult = handleCcrRetrieve({ hash });
+    const handlerResult = await handleCcrRetrieve({ hash });
     assert.ok("content" in handlerResult, "handler must return content field");
     assert.equal((handlerResult as { content: string }).content, LARGE_TEXT);
   });
 
-  it("handleCcrRetrieve returns error for unknown hash", () => {
+  it("handleCcrRetrieve returns error for unknown hash", async () => {
     resetCcrStore();
-    const result = handleCcrRetrieve({ hash: "deadbeef000000000000000a" });
+    const result = await handleCcrRetrieve({ hash: "deadbeef000000000000000a" });
     assert.ok("error" in result, "unknown hash must return error field");
     assert.ok(typeof (result as { error: string }).error === "string");
     assert.ok((result as { error: string }).error.length > 0);

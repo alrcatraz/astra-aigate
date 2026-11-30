@@ -1,43 +1,28 @@
-import type {
-  CompressionConfig,
-  CompressionMode,
-  CompressionResult,
-  CompressionPipelineStep,
-} from "./types.ts";
+import type { CompressionConfig, CompressionMode, CompressionResult } from "./types.ts";
 import type { StackedCompressionStep } from "./strategySelector.ts";
+import type {
+  CompressionStage,
+  CompressionWireFormat,
+  ImageTransportFidelity,
+} from "./engines/types.ts";
 
-/**
- * 在工作线程之间传递的作业选项。
- *
- * 移植自上游 OmniRoute #13154/#13145，但**按本仓库的 options 集裁剪**：
- * 上游的 `ImageTransportFidelity` / `CompressionWireFormat` / `CompressionStage`
- * 三个类型本仓库不存在（它们的引擎层没有对应能力），故不引入；本仓库的
- * `StackOptions` 另有 `bailout` / `circuitBreaker` / `fidelityGate` / `riskGate`
- * / `compressionComboId` / `stepConfig`，其中含函数的字段（如接线后的
- * `onEngineStep`）无法跨线程传递，由 `isStrictlySerializable` 在准入时挡掉，
- * 这些作业自动留在主线程执行。
- */
 export interface CompressionWorkerOptions {
   model?: string;
   supportsVision?: boolean | null;
   providerTransport?: "direct" | "aggregator";
+  provider?: string;
+  imageTransportFidelity?: ImageTransportFidelity;
+  sourceFormat?: CompressionWireFormat;
+  targetFormat?: CompressionWireFormat;
+  compressionStage?: CompressionStage;
   config?: CompressionConfig;
-  principalId?: string;
-  compressionComboId?: string | null;
-  bailout?: Record<string, unknown>;
-  circuitBreaker?: Record<string, unknown>;
-  fidelityGate?: Record<string, unknown>;
-  riskGate?: Record<string, unknown>;
-  stepConfig?: Record<string, unknown>;
 }
-
 export interface CompressionWorkerJob {
   id: number;
   body: Record<string, unknown>;
   mode: CompressionMode;
   options?: CompressionWorkerOptions;
 }
-
 export type CompressionWorkerMessage =
   | { id: number; type: "step"; step: StackedCompressionStep }
   | { id: number; type: "result"; result: CompressionResult }
@@ -83,32 +68,26 @@ export function isStrictlySerializable(value: unknown, seen = new Set<object>())
   }
 }
 
-/**
- * 同步 worker 实现目前只覆盖这几个纯 CPU 引擎。含其它引擎（例如需要网络或
- * 模型推理的引擎）的 stacked 管线留在主线程，避免在 worker 里静默失效。
- */
 const WORKER_STACK_ENGINES = new Set(["caveman", "rtk", "standard"]);
-
 export function isCompressionWorkerEligible(
   body: Record<string, unknown>,
   mode: CompressionMode,
   options?: CompressionWorkerOptions
 ): boolean {
   if (mode === "ultra") {
-    // 启发式 ultra 在超大的 Native Codex /v1/responses 历史上可能吃掉大量 CPU/堆，
-    // 隔离到 worker 里跑，避免拖住网关进程。模型/SLM 驱动的 ultra 留在专属异步
-    // 路径上，因为同步 worker 实现只跑启发式那一档。
-    const modelPath = (options?.config as { ultra?: { modelPath?: string } } | undefined)?.ultra
-      ?.modelPath;
+    // Heuristic ultra can be CPU/heap heavy on large Native Codex /v1/responses
+    // histories. Isolate it in the compression worker instead of running it in
+    // the gateway process. Model-backed/SLM ultra stays on its dedicated async
+    // path because the sync worker implementation intentionally runs only the
+    // heuristic tier.
+    const modelPath = options?.config?.ultra?.modelPath;
     const hasModelPath = typeof modelPath === "string" && modelPath.trim().length > 0;
-    const ultraEngine = (options?.config as { ultraEngine?: string } | undefined)?.ultraEngine;
-    if (ultraEngine === "slm" || hasModelPath) return false;
+    if (options?.config?.ultraEngine === "slm" || hasModelPath) return false;
     return isStrictlySerializable({ body, mode, ...(options ? { options } : {}) });
   }
   if (mode !== "standard" && mode !== "rtk" && mode !== "stacked") return false;
   if (mode === "stacked") {
-    const pipeline = options?.config?.stackedPipeline as
-      Array<CompressionPipelineStep | string> | undefined;
+    const pipeline = options?.config?.stackedPipeline;
     if (!Array.isArray(pipeline) || pipeline.length === 0) return false;
     if (
       pipeline.some((step) => {

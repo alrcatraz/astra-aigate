@@ -13,11 +13,13 @@ const core = await import("../../../src/lib/db/core.ts");
 const { getCompressionSettings, updateCompressionSettings } =
   await import("../../../src/lib/db/compression.ts");
 
-describe("compression DB module", () => {
+describe("compression DB module", async () => {
   beforeEach(async () => {
     await core.resetDbInstanceDrained();
-    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
+    // Migration barrier: the async layer applies migrations on a timer, so a fresh
+    // DATA_DIR must settle before the first read or the seeded rows are not there yet.
     core.getDbInstance();
     await core.awaitDbMigrations();
   });
@@ -28,7 +30,7 @@ describe("compression DB module", () => {
 
   after(async () => {
     await core.resetDbInstanceDrained();
-    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (ORIGINAL_DATA_DIR === undefined) {
       delete process.env.DATA_DIR;
     } else {

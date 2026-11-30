@@ -18,11 +18,9 @@ test("clamps head to >=0 when maxTextChars is below the tail reservation (≤300
 
   // Bug: headSize = -250 → slice(0,-250) keeps the first 250 chars → output leaks a long
   // run of 'A' and is far larger than maxTextChars. Fixed: headSize clamps to 0 → empty
-  // head → output is just the truncation notice. (Can't test `!out.includes("A")` any
-  // more: the notice text now carries the "AI Gate" product name, which itself contains a
-  // capital 'A' — so assert on the leaked input run instead.)
+  // head → output is just the truncation notice (which contains no capital 'A').
   assert.ok(
-    !/A{5,}/.test(out),
+    !out.includes("A"),
     "head must be empty (clamped) — no leaked content from a negative slice"
   );
   assert.ok(out.includes("truncated"), "still emits the truncation notice");

@@ -1,6 +1,6 @@
 {
   "name": "astra-aigate",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "Unified AI router with 160+ providers, RTK+Caveman compression, auto fallback, MCP/A2A, desktop, PWA, and OpenAI-compatible APIs.",
   "type": "module",
   "bin": {
@@ -273,7 +273,7 @@
     "next-intl": "^4.12.0",
     "next-themes": "^0.4.6",
     "node-machine-id": "^1.1.12",
-    "omniglyph": "^1.0.2",
+    "omniglyph": "^1.4.0",
     "open": "^11.0.0",
     "ora": "^9.4.1",
     "parse5": "^8.0.1",

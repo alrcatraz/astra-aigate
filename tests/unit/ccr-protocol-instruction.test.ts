@@ -16,6 +16,7 @@ import {
   CCR_PROTOCOL_MARKER_SENTINEL,
   callerSupportsCcrRetrieve,
   injectCcrProtocolInstruction,
+  applyCcrProtocolInstruction,
 } from "../../open-sse/services/compression/engines/ccr/protocolInstruction.ts";
 import {
   registerBuiltinCompressionEngines,
@@ -68,7 +69,11 @@ describe("ccr protocol instruction (#8033)", () => {
     const result = await ccrEngine.apply(body);
 
     assert.equal(result.compressed, true, "large block should compress");
-    const messages = result.body["messages"] as Array<{ role: string; content: unknown }>;
+    // Injection moved out of the engine into the pipeline post-pass (#7746
+    // follow-up), so the engine result must go through it, as strategySelector
+    // does in production.
+    const post = applyCcrProtocolInstruction(result.body as Record<string, unknown>);
+    const messages = post.body["messages"] as Array<{ role: string; content: unknown }>;
 
     assert.equal(messages[0].role, "system", "instruction must be a leading system message");
     assert.ok(
@@ -88,7 +93,9 @@ describe("ccr protocol instruction (#8033)", () => {
     const body = makeBody([{ role: "user", content: LARGE_TEXT }]);
     const result = await ccrEngine.apply(body);
 
-    assert.equal(result.compressed, true, "large block should still compress");
+    // #7746 follow-up: a caller with no reachable retrieve tool must never get
+    // a stranded marker, so the engine skips compression entirely for them.
+    assert.equal(result.compressed, false, "a caller that cannot retrieve must not be compressed");
     const messages = result.body["messages"] as Array<{ role: string; content: unknown }>;
 
     assert.equal(messages.length, 1, "no system message should be injected");
@@ -142,7 +149,8 @@ describe("ccr protocol instruction (#8033)", () => {
     resetCcrStore();
     const body = makeBody([{ role: "user", content: LARGE_TEXT }], [RETRIEVE_TOOL_OPENAI]);
     const result = await ccrEngine.apply(body);
-    const messages = result.body["messages"] as Array<{ role: string; content: unknown }>;
+    const post = applyCcrProtocolInstruction(result.body as Record<string, unknown>);
+    const messages = post.body["messages"] as Array<{ role: string; content: unknown }>;
     const instruction = messages[0].content as string;
 
     assert.ok(instruction.includes("omniroute_ccr_retrieve"), "must mention the tool name");
@@ -177,9 +185,14 @@ describe("ccr protocol instruction (#8033)", () => {
   });
 
   it("injectCcrProtocolInstruction is a pure helper usable directly", () => {
-    const messages: Msg[] = [{ role: "user", content: "hi" }];
+    // Instruction injection is marker-gated now: there must be something in the
+    // history to explain before the note is worth injecting.
+    const messages: Msg[] = [
+      { role: "user", content: "hi" },
+      { role: "user", content: "[CCR retrieve hash=0123456789abcdef01234567 chars=900]" },
+    ];
     const withInstruction = injectCcrProtocolInstruction(messages, { tools: [RETRIEVE_TOOL_FLAT] });
-    assert.equal(withInstruction.length, 2);
+    assert.equal(withInstruction.length, 3); // marker fixture (2) + the injected system note
     assert.equal(withInstruction[0].role, "system");
 
     const withoutInstruction = injectCcrProtocolInstruction(messages, {});

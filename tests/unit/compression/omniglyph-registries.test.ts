@@ -23,17 +23,15 @@ const { deriveDefaultPlan } =
 const { compressionModeSchema } = await import("../../../src/shared/validation/schemas/combo.ts");
 const { compressionConfigureInput } = await import("../../../open-sse/mcp-server/schemas/tools.ts");
 
-beforeEach(async () => {
-  await core.resetDbInstanceDrained();
-  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+beforeEach(() => {
+  core.resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
-  core.getDbInstance();
-  await core.awaitDbMigrations();
 });
 
-after(async () => {
-  await core.resetDbInstanceDrained();
-  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+after(() => {
+  core.resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (ORIGINAL_DATA_DIR === undefined) {
     delete process.env.DATA_DIR;
   } else {

@@ -1,43 +1,8 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
-import { sanitizeErrorMessage } from "../../utils/error.ts";
-/**
- * 限频的 fail-open 通知器（本仓库自带，对应上游的 failOpenNotifier.ts）。
- *
- * 单独成模块而非放进 strategySelector.ts，是为了让池与 worker 能从下面导入而不形成
- * 循环依赖：strategySelector 静态拉入全部引擎（含 llmlingua），而池/worker 必须能从
- * 它底下被导入。
- *
- * 过去 `runCompressionInWorker` 周围的 catch 完全静默，导致结构性损坏的 worker 池
- * （例如 Turbopack 的 moduleContext MODULE_NOT_FOUND）可以悄悄泄漏数 GB 堆数小时，
- * 日志里零证据。每个窗口内每种 detail 最多记一条，避免被早先的其它失败模式淹没。
- */
-let failOpenLastLoggedAt = 0;
-const failOpenLastDetail = new Map<string, number>();
-const FAIL_OPEN_LOG_INTERVAL_MS = 60_000;
-/** Cap the per-detail map so pathological detail diversity cannot grow it unbounded. */
-const MAX_TRACKED_DETAILS = 16;
-
-export function notifyCompressionFailOpen(rawDetail?: string): void {
-  // 每个调用点都汇聚到这里，所以在中心处统一 sanitize 一次：原始错误文本可能带
-  // 绝对路径或多行运行时消息。
-  const detail = sanitizeErrorMessage(rawDetail ?? "unknown");
-  const key = detail.length > 0 ? detail : "unknown";
-  const now = Date.now();
-  if (now - failOpenLastLoggedAt >= FAIL_OPEN_LOG_INTERVAL_MS) {
-    failOpenLastLoggedAt = now;
-    failOpenLastDetail.clear();
-    failOpenLastDetail.set(key, now);
-    console.warn(`[compression] worker fail-open: ${key}`);
-    return;
-  }
-  if (failOpenLastDetail.size >= MAX_TRACKED_DETAILS) return;
-  if (failOpenLastDetail.has(key)) return;
-  failOpenLastDetail.set(key, now);
-  console.warn(`[compression] worker fail-open: ${key}`);
-}
-
+import { sanitizeErrorMessage } from "../../utils/errorSanitization.ts";
+import { notifyCompressionFailOpen } from "./failOpenNotifier.ts";
 import type { CompressionResult } from "./types.ts";
 import type { StackedCompressionStep } from "./strategySelector.ts";
 import type {
@@ -201,13 +166,10 @@ export class CompressionWorkerPool {
   private broken = false;
 
   constructor({
-    size = positiveInteger(process.env.AIGATE_COMPRESSION_WORKERS, 2),
-    timeoutMs = positiveInteger(process.env.AIGATE_COMPRESSION_WORKER_TIMEOUT_MS, 120_000),
-    idleMs = positiveInteger(process.env.AIGATE_COMPRESSION_WORKER_IDLE_MS, 60_000),
-    maxOldGenerationSizeMb = positiveInteger(
-      process.env.AIGATE_COMPRESSION_WORKER_MAX_OLD_MB,
-      1024
-    ),
+    size = positiveInteger(process.env.OMNI_COMPRESSION_WORKERS, 2),
+    timeoutMs = positiveInteger(process.env.OMNI_COMPRESSION_WORKER_TIMEOUT_MS, 120_000),
+    idleMs = positiveInteger(process.env.OMNI_COMPRESSION_WORKER_IDLE_MS, 60_000),
+    maxOldGenerationSizeMb = positiveInteger(process.env.OMNI_COMPRESSION_WORKER_MAX_OLD_MB, 1024),
     workerFactory,
   }: {
     size?: number;

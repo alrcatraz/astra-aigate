@@ -12,9 +12,11 @@ const core = await import("../../../src/lib/db/core.ts");
 const combosDb = await import("../../../src/lib/db/compressionCombos.ts");
 
 async function resetStorage() {
-  await core.resetDbInstanceDrained();
-  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  core.resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
+  // Open the DB and await migrations so tests that issue SYNC direct queries
+  // (better-sqlite3) before any async module call find a materialised schema.
   core.getDbInstance();
   await core.awaitDbMigrations();
 }
@@ -24,8 +26,8 @@ test.beforeEach(async () => {
 });
 
 test.after(async () => {
-  await core.resetDbInstanceDrained();
-  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  core.resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (ORIGINAL_DATA_DIR === undefined) {
     delete process.env.DATA_DIR;
   } else {
@@ -38,11 +40,8 @@ test("creates default compression combo automatically", async () => {
   const combo = combos.find((item) => item.id === "default-caveman");
 
   assert.equal(combo?.isDefault, true);
-  assert.equal(combo?.description, "Default RTK + Caveman compression pipeline");
-  assert.deepEqual(combo?.pipeline, [
-    { engine: "rtk", intensity: "standard" },
-    { engine: "caveman", intensity: "full" },
-  ]);
+  assert.equal(combo?.description, "Default lossless dedup and whitespace compression");
+  assert.deepEqual(combo?.pipeline, [{ engine: "session-dedup" }, { engine: "lite" }]);
 });
 
 test("upgrades the legacy seeded default compression combo pipeline", async () => {
@@ -61,11 +60,30 @@ test("upgrades the legacy seeded default compression combo pipeline", async () =
 
   const combo = await combosDb.getDefaultCompressionCombo();
   assert.equal(combo?.id, "default-caveman");
-  assert.equal(combo?.description, "Default RTK + Caveman compression pipeline");
-  assert.deepEqual(combo?.pipeline, [
-    { engine: "rtk", intensity: "standard" },
-    { engine: "caveman", intensity: "full" },
-  ]);
+  assert.equal(combo?.description, "Default lossless dedup and whitespace compression");
+  assert.deepEqual(combo?.pipeline, [{ engine: "session-dedup" }, { engine: "lite" }]);
+});
+
+test("upgrades an untouched RTK + Caveman seed to the lossless default", async () => {
+  const db = core.getDbInstance();
+  db.prepare(
+    `
+    UPDATE compression_combos
+    SET description = ?, pipeline = ?
+    WHERE id = ?
+  `
+  ).run(
+    "Default RTK + Caveman compression pipeline",
+    JSON.stringify([
+      { engine: "rtk", intensity: "standard" },
+      { engine: "caveman", intensity: "full" },
+    ]),
+    "default-caveman"
+  );
+
+  const combo = await combosDb.getDefaultCompressionCombo();
+  assert.equal(combo?.description, "Default lossless dedup and whitespace compression");
+  assert.deepEqual(combo?.pipeline, [{ engine: "session-dedup" }, { engine: "lite" }]);
 });
 
 test("does not overwrite a customized default compression combo", async () => {

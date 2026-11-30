@@ -7424,6 +7424,18 @@
       }
     },
     "compressionOutputStyle": {
+      "i-have-adhd": {
+        "label": "我有 ADHD（行动优先）",
+        "description": "行动优先的输出：下一步行动先行、步骤编号、每步一个具体动作、无前言。"
+      },
+      "antislop-ui": {
+        "label": "Antislop UI 过滤",
+        "description": "经目的检验的视觉：无通用渐变、模板化布局或摆设控件。"
+      },
+      "antislop-copy": {
+        "label": "Antislop 文案与人本过滤",
+        "description": "诚实文案加人本规则：无 AI 腔、WCAG AA 对比度、键盘可达、状态完整、移动端回流。"
+      },
       "terse-prose": {
         "label": "精简文本",
         "description": "丢弃填充词、冠词和模棱两可的话，同时保持技术实质内容准确。"

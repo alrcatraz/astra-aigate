@@ -16,14 +16,10 @@ function makeReq(body: unknown) {
     body: JSON.stringify(body),
   });
 }
-test.beforeEach(async () => {
-  await core.resetDbInstanceDrained();
-  core.getDbInstance();
-  await core.awaitDbMigrations();
-});
-test.after(async () => {
-  await core.resetDbInstanceDrained();
-  rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+test.beforeEach(() => core.resetDbInstance());
+test.after(() => {
+  core.resetDbInstance();
+  rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 test("pipeline runs the engines in the GIVEN order (reversed vs default rtk→caveman)", async () => {
   const text =

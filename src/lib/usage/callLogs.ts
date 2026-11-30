@@ -572,7 +572,46 @@ async function getLegacyInlineDetail(id: string) {
   };
 }
 
-export async function saveCallLog(entry: any) {
+const pendingCallLogSaves = new Set<Promise<void>>();
+let callLogSavesClosing = false;
+
+export function saveCallLog(entry: any): Promise<void> {
+  if (callLogSavesClosing) return Promise.resolve();
+  const op = saveCallLogInner(entry);
+  pendingCallLogSaves.add(op);
+  void op.then(
+    () => pendingCallLogSaves.delete(op),
+    () => pendingCallLogSaves.delete(op)
+  );
+  return op;
+}
+
+export async function waitForCallLogSaves(timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  while (pendingCallLogSaves.size > 0) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return false;
+    let timeout: NodeJS.Timeout | undefined;
+    const settled = await Promise.race([
+      Promise.allSettled([...pendingCallLogSaves]).then(() => true),
+      new Promise<false>((resolve) => {
+        timeout = setTimeout(() => resolve(false), remainingMs);
+        timeout.unref?.();
+      }),
+    ]);
+    if (timeout) clearTimeout(timeout);
+    if (!settled) return false;
+  }
+  return true;
+}
+
+export async function closeCallLogSaves(timeoutMs = 2_000): Promise<void> {
+  callLogSavesClosing = true;
+  await waitForCallLogSaves(timeoutMs);
+  await Promise.allSettled([...pendingCallLogSaves]);
+}
+
+async function saveCallLogInner(entry: any) {
   if (!shouldPersistToDisk) return;
 
   try {

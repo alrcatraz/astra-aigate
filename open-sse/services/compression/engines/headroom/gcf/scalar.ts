@@ -1,7 +1,8 @@
 /**
  * Common scalar grammar for GCF (Graph Compact Format).
  * Vendored from gcf-typescript — generic profile only. Current with GCF spec v3.2
- * (nested object flattening) and the [N]: inline-array quoting fix.
+ * (nested object flattening), the [N]: inline-array quoting fix, the int64/2^53 numeric-
+ * domain rendering (SPEC 2.3.1), and the root-array surplus count check (SPEC 13).
  * https://github.com/blackwell-systems/gcf-typescript
  *
  * SPDX-License-Identifier: MIT
@@ -9,7 +10,23 @@
 
 const JSON_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const NUMERIC_LIKE_RE = /^[+-]\.?\d|^\.\d|^0\d/;
-const INLINE_ARRAY_RE = /\[[^\]]*\]\s*:/;
+const WHITESPACE = /\s/;
+
+function containsInlineArray(s: string): boolean {
+  let open = s.indexOf("[");
+  while (open !== -1) {
+    const close = s.indexOf("]", open + 1);
+    if (close === -1) return false;
+    let next = close + 1;
+    while (next < s.length && WHITESPACE.test(s[next])) {
+      next += 1;
+    }
+    if (s[next] === ":") return true;
+    // Open brackets before this close share it. Continue at the next token.
+    open = s.indexOf("[", next);
+  }
+  return false;
+}
 
 /** Check if a string value must be quoted per Section 2.4. */
 export function needsQuote(s: string): boolean {
@@ -19,7 +36,7 @@ export function needsQuote(s: string): boolean {
   if (NUMERIC_LIKE_RE.test(s)) return true;
   if (s[0] === " " || s[s.length - 1] === " ") return true;
   if (s[0] === "#" || s[0] === "@" || s[0] === ".") return true;
-  if (INLINE_ARRAY_RE.test(s)) return true;
+  if (containsInlineArray(s)) return true;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
     if (
@@ -107,7 +124,12 @@ export function formatNumber(f: number): string {
   if (Object.is(f, -0)) return "-0";
   if (f === 0) return "0";
   const abs = Math.abs(f);
-  if (abs >= 1e-6 && abs < 1e21) {
+  // Plain decimal only below 2^53. Every double at or above 2^53 is integer-valued, so a
+  // plain rendering emits a bare-integer token: indistinguishable from an int64 on the wire
+  // and beyond a JavaScript decoder's safe-integer range (2^53-1), so it is rejected/misread
+  // on decode. Exponent shape keeps bare tokens int64 and decimal/exponent tokens doubles
+  // (SPEC 2.3.1). 2^53 = 9007199254740992.
+  if (abs >= 1e-6 && abs < 9007199254740992) {
     return toPreciseDecimal(f);
   }
   // Exponent notation.

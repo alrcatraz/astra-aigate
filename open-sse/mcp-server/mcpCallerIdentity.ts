@@ -62,7 +62,12 @@ export async function resolveMcpCallerApiKeyId(): Promise<string | undefined> {
   const fromHeaders = await resolvePrincipalFromHeaders(getMcpHttpAuthHeadersForInternalFetch());
   if (fromHeaders !== undefined) return fromHeaders;
 
-  // 2. Fallback: env var (stdio transport, no HTTP context)
+  // 2. #15159: an HTTP caller that forwarded no key stays anonymous — the env key
+  // is a stdio-only fallback, never a silent substitute for a missing identity.
+  const { hasMcpHttpAuthContext } = await import("./httpAuthContext.ts");
+  if (hasMcpHttpAuthContext()) return undefined;
+
+  // 3. Fallback: env var (stdio transport, no HTTP context)
   return resolvePrincipalFromEnv();
 }
 

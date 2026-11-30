@@ -93,21 +93,19 @@ describe("RTK strip-code-comments — runtime reachability", () => {
 });
 
 describe("RTK strip-code-comments — config persistence", () => {
-  beforeEach(async () => {
-    await core.resetDbInstanceDrained();
-    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  beforeEach(() => {
+    core.resetDbInstance();
+    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
-    core.getDbInstance();
-    await core.awaitDbMigrations();
   });
 
-  afterEach(async () => {
-    await core.resetDbInstanceDrained();
+  afterEach(() => {
+    core.resetDbInstance();
   });
 
-  after(async () => {
-    await core.resetDbInstanceDrained();
-    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  after(() => {
+    core.resetDbInstance();
+    fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (ORIGINAL_DATA_DIR === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = ORIGINAL_DATA_DIR;
   });
@@ -126,11 +124,9 @@ describe("RTK strip-code-comments — config persistence", () => {
     assert.equal(settings.rtkConfig.stripCodeComments, true);
     assert.equal(settings.rtkConfig.preserveDocstrings, false);
 
-    await core.resetDbInstanceDrained();
+    core.resetDbInstance();
     const reread = await getCompressionSettings();
     assert.equal(reread.rtkConfig.stripCodeComments, true);
     assert.equal(reread.rtkConfig.preserveDocstrings, false);
-    core.getDbInstance();
-    await core.awaitDbMigrations();
   });
 });

@@ -8,8 +8,7 @@ const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-active-co
 const ORIGINAL = process.env.DATA_DIR;
 process.env.DATA_DIR = TEST_DATA_DIR;
 
-const { getDbInstance, resetDbInstanceDrained, awaitDbMigrations } =
-  await import("../../../src/lib/db/core.ts");
+const { getDbInstance, resetDbInstance } = await import("../../../src/lib/db/core.ts");
 const combosDb = await import("../../../src/lib/db/compressionCombos.ts");
 const { updateCompressionSettings } = await import("../../../src/lib/db/compression.ts");
 const { selectCompressionPlan } =
@@ -18,14 +17,14 @@ const { DEFAULT_COMPRESSION_CONFIG } =
   await import("../../../open-sse/services/compression/types.ts");
 
 after(async () => {
-  await resetDbInstanceDrained();
-  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+  resetDbInstance();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   if (ORIGINAL === undefined) delete process.env.DATA_DIR;
   else process.env.DATA_DIR = ORIGINAL;
 });
 
 test("an active named combo's pipeline is what selectCompressionPlan resolves, fed from the DB combos map", async () => {
-  await resetDbInstanceDrained();
+  resetDbInstance();
   getDbInstance();
   const created = await combosDb.createCompressionCombo({
     name: "RTK only",
@@ -38,12 +37,27 @@ test("an active named combo's pipeline is what selectCompressionPlan resolves, f
     (await combosDb.listCompressionCombos()).map((c) => [c.id, c.pipeline])
   );
   const config = { ...DEFAULT_COMPRESSION_CONFIG, enabled: true, activeComboId: created.id };
-  const plan = selectCompressionPlan(config, null, 5000, undefined, undefined, combos);
+  // #14529: a lossy profile only runs when the request opts in; header-less requests still
+  // resolve the ACTIVE profile (source) but get its lossy steps swapped for the safe pair.
+  const plan = selectCompressionPlan(
+    config,
+    null,
+    5000,
+    undefined,
+    undefined,
+    combos,
+    "allow-lossy"
+  );
   assert.equal(plan.mode, "stacked");
   assert.deepEqual(plan.stackedPipeline, [{ engine: "rtk", intensity: "standard" }]);
+  const headerless = selectCompressionPlan(config, null, 5000, undefined, undefined, combos);
+  assert.equal(headerless.source, "active-profile");
+  assert.deepEqual(headerless.stackedPipeline, [
+    { engine: "session-dedup" },
+    { engine: "lite", config: { compressToolResults: false, preserveToolWhitespace: true } },
+  ]);
 
   // Setting activeComboId did NOT change which combo is is_default (legacy untouched).
   const def = await combosDb.getDefaultCompressionCombo();
   assert.notEqual(def?.id, created.id);
-  await awaitDbMigrations();
 });
