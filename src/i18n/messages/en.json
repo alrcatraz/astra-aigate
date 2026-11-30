@@ -7436,6 +7436,18 @@
       }
     },
     "compressionOutputStyle": {
+      "i-have-adhd": {
+        "label": "I have ADHD (action-first)",
+        "description": "Action-first output: next action leads, steps numbered, one concrete next step, no preamble."
+      },
+      "antislop-ui": {
+        "label": "Antislop UI filter",
+        "description": "Purpose-tested visuals: no generic gradients, template layouts or dead controls."
+      },
+      "antislop-copy": {
+        "label": "Antislop copy and human filter",
+        "description": "Honest copy plus people rules: no AI tells, WCAG AA contrast, keyboard, states, mobile reflow."
+      },
       "terse-prose": {
         "label": "Terse prose",
         "description": "Drop filler, articles, and hedging while keeping technical substance exact."

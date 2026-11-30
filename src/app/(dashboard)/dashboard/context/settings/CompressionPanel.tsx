@@ -408,8 +408,21 @@ export default function CompressionPanel() {
         }).map((id) => {
           const meta = outputStyleMeta(id);
           const sel = config.outputStyles?.find((s) => s.id === id);
-          const styleLabel = t(`compressionOutputStyle.${id}.label`);
-          const styleDescription = t(`compressionOutputStyle.${id}.description`);
+          const labelKey = `compressionOutputStyle.${id}.label`;
+          const descriptionKey = `compressionOutputStyle.${id}.description`;
+          const translatedLabel = t(labelKey);
+          const translatedDescription = t(descriptionKey);
+          // Fall back to the catalog text when the locale has no entry yet, so newly
+          // added styles never render as raw i18n keys (settings.compressionOutputStyle.*).
+          const styleLabel =
+            translatedLabel === labelKey || translatedLabel === `settings.${labelKey}`
+              ? (meta?.label ?? id)
+              : translatedLabel;
+          const styleDescription =
+            translatedDescription === descriptionKey ||
+            translatedDescription === `settings.${descriptionKey}`
+              ? (meta?.description ?? "")
+              : translatedDescription;
           return (
             <div
               key={id}

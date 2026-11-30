@@ -7436,6 +7436,18 @@
       }
     },
     "compressionOutputStyle": {
+      "i-have-adhd": {
+        "label": "Tôi bị ADHD (hành động trước)",
+        "description": "Đầu ra hành động trước: hành động tiếp theo dẫn đầu, các bước được đánh số, mỗi bước một hành động cụ thể, không phần mở đầu."
+      },
+      "antislop-ui": {
+        "label": "Bộ lọc antislop cho UI",
+        "description": "Hình ảnh qua kiểm định mục đích: không gradient chung chung, bố cục mẫu hay điều khiển vô dụng."
+      },
+      "antislop-copy": {
+        "label": "Bộ lọc antislop cho văn bản và con người",
+        "description": "Văn bản trung thực cộng quy tắc con người: không giọng AI, tương phản WCAG AA, bàn phím, trạng thái, hồi lưu trên di động."
+      },
       "terse-prose": {
         "label": "Văn phong súc tích",
         "description": "Lược bỏ từ đệm, mạo từ và cách nói dè dặt nhưng giữ nguyên nội dung kỹ thuật."
