@@ -112,12 +112,18 @@ RUN test -f package-lock.json \
 # here so an offline / rate-limited fetch can still install the native binary.
 COPY vendor/ ./vendor/
 
+# #7802 - fetch the tls-client native binary through a proxy when the build
+# host cannot reach GitHub directly. Node >=22 undici ignores HTTPS_PROXY
+# unless NODE_USE_ENV_PROXY=1. Empty ARG = direct connection (previous
+# behaviour); vendor/ below still backstops a failed/offline fetch.
+ARG BUILD_HTTPS_PROXY=""
+
 RUN --mount=type=cache,id=npm-cache,target=/root/.npm \
   npm ci --no-audit --no-fund --legacy-peer-deps --ignore-scripts \
   && (cd node_modules/better-sqlite3 \
       && node /usr/local/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js rebuild) \
   && node -e "require('better-sqlite3')(':memory:').close()" \
-  && node node_modules/tls-client-node/scripts/postinstall.js \
+  && NODE_USE_ENV_PROXY=1 HTTP_PROXY="$BUILD_HTTPS_PROXY" HTTPS_PROXY="$BUILD_HTTPS_PROXY" node node_modules/tls-client-node/scripts/postinstall.js \
   && (test -n "$(ls -A node_modules/tls-client-node/bin 2>/dev/null)" || (for f in vendor/tls-client-linux-ubuntu-amd64-*.so; do test -f "$f" && install -D -m755 "$f" "node_modules/tls-client-node/bin/$(basename "$f")" && break; done)) \
   && (test -n "$(ls -A node_modules/tls-client-node/bin 2>/dev/null)" \
       || (echo "tls-client-node native binary missing after postinstall — GitHub API fetch likely rate-limited or failed (#7802)" >&2 && exit 1))
