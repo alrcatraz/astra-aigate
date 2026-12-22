@@ -119,6 +119,7 @@ import {
   normalizeClaudeDisabledThinkingEffort,
 } from "../services/claudeAdaptiveThinking.ts";
 import { normalizeClaudeHaikuConstraints } from "../services/claudeHaikuConstraints.ts";
+import { normalizeTargetEffort } from "../services/targetEffort.ts";
 import { applyDefaultReasoningEffort } from "../services/defaultReasoningEffort.ts";
 import { echoModelInObject } from "../services/responseModelEcho.ts";
 import {
@@ -2775,6 +2776,11 @@ export async function handleChatCore({
         bypassDefaultToolLimit: isOpencodeClient,
       });
 
+      bodyToSend = normalizeTargetEffort(
+        bodyToSend,
+        modelToCall === effectiveModel ? finalModelToUpstream : modelToCall
+      );
+
       updatePendingScope(pendingScope, {
         providerRequest: bodyToSend,
         stage: "payload_prepared",
@@ -3593,7 +3599,7 @@ export async function handleChatCore({
         const retryResult = await runWithCapture(providerRequestCapture, () =>
           executor.execute({
             model: retryModelId,
-            body: translatedBody,
+            body: normalizeTargetEffort(translatedBody, retryModelId),
             stream: upstreamStream,
             credentials: getExecutionCredentials(),
             signal: streamController.signal,

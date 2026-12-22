@@ -72,3 +72,44 @@ test("computeComboContextLength takes the minimum across multiple prefixed, regi
       "matching the catalog's minKnownNumber semantics"
   );
 });
+
+for (const model of [
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6.2-sol",
+  "gpt-6.2-astra",
+  "gpt-6.3-astra",
+]) {
+  test(model + ": resolve custom target, combo and output without synced data", async () => {
+    const { resolveComboContextLimit } = await import("../../open-sse/services/contextManager.ts");
+    const { getModelSpec } = await import("../../src/shared/constants/modelSpecs.ts");
+    const provider = "openai-compatible-chat-test";
+    assert.deepEqual(
+      await resolveComboContextLimit({ provider, model, comboTargetLimits: [1000000] }),
+      { limit: 1050000, source: "target" }
+    );
+    assert.equal(
+      await computeComboContextLength({ name: "custom-gpt", models: [provider + "/" + model] }, []),
+      1050000
+    );
+    assert.equal(getModelSpec("openai/" + model)?.maxOutputTokens, 128000);
+  });
+}
+test("unrecognised GPT generation retains conservative fallback", async () => {
+  const { resolveComboContextLimit } = await import("../../open-sse/services/contextManager.ts");
+  for (const model of ["gpt-unknown", "gpt-6.9-astra"])
+    assert.equal(
+      (
+        await resolveComboContextLimit({
+          provider: "openai-compatible-chat-test",
+          model,
+          comboTargetLimits: [],
+        })
+      ).limit,
+      400000
+    );
+});

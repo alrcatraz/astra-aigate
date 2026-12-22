@@ -42,6 +42,8 @@ export interface ModelSpec {
   // operator strip-by-default a thinks-by-default model (measured: gemini-flash-lite
   // burns ~277 reasoning tokens on a plain request; `reasoning_effort:"none"` → 0)
   // without patching every client. See open-sse/services/defaultReasoningEffort.ts.
+  // Only translate an explicit minimal request; never invent a default.
+  minimalEffortReplacement?: "low";
   defaultReasoningEffort?: "none" | "low" | "medium" | "high";
 }
 
@@ -78,7 +80,7 @@ const AUTHORITATIVE_PROVIDER_CONTEXT_WINDOWS = new Map<string, number>([
   ["zenmux/z-ai/glm-5.2-free", 1000000],
 ]);
 
-const GPT_5_6_MODEL_SPEC = {
+const GPT_1050K_MODEL_SPEC = {
   maxOutputTokens: 128000,
   contextWindow: 1050000,
   // Reserve 32K for visible response: thinking + response must both fit
@@ -99,20 +101,33 @@ const GEMINI_35_FLASH_MODEL_SPEC = {
 } satisfies ModelSpec;
 
 export const MODEL_SPECS: Record<string, ModelSpec> = {
+  // Exact API models only. Do not extend the generic GPT context fallback.
+  ...Object.fromEntries(
+    [
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.3-astra",
+    ].map((id) => [
+      id,
+      {
+        ...GPT_1050K_MODEL_SPEC,
+        minimalEffortReplacement: "low" as const,
+        aliases: [`openai/${id}`],
+      },
+    ])
+  ),
   "gpt-5.6": {
-    ...GPT_5_6_MODEL_SPEC,
+    ...GPT_1050K_MODEL_SPEC,
     aliases: ["openai/gpt-5.6"],
   },
-  "gpt-5.6-sol": {
-    ...GPT_5_6_MODEL_SPEC,
-    aliases: ["openai/gpt-5.6-sol"],
-  },
-  "gpt-5.6-terra": {
-    ...GPT_5_6_MODEL_SPEC,
-    aliases: ["openai/gpt-5.6-terra"],
-  },
   "gpt-5.6-luna": {
-    ...GPT_5_6_MODEL_SPEC,
+    ...GPT_1050K_MODEL_SPEC,
     aliases: ["openai/gpt-5.6-luna"],
   },
 
