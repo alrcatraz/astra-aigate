@@ -254,11 +254,18 @@ export async function tryPinnedModelDispatch(args: {
   // when allCombos is authoritative (non-empty) so we can resolve combo-refs;
   // the auto-combo redirect path passes an empty list and keeps prior behavior.
   const haveFullCombos = Array.isArray(allCombos) ? allCombos.length > 0 : !!allCombos;
-  const pinInCombo =
-    !haveFullCombos ||
-    resolveComboTargets(combo, allCombos, clampComboDepth(config.maxComboDepth)).some(
-      (t) => t.modelStr === pinnedModel
-    );
+  const matches = resolveComboTargets(
+    combo,
+    allCombos,
+    clampComboDepth(config.maxComboDepth)
+  ).filter((target) => target.modelStr === pinnedModel);
+  const pinnedTarget = matches[0];
+  // A model-only pin cannot distinguish step IDs, allowlists or account bindings.
+  if (matches.length > 1) {
+    log.warn("COMBO", `Ambiguous steps for pinned model ${pinnedModel} — using strategy`);
+    return null;
+  }
+  const pinInCombo = !haveFullCombos || !!pinnedTarget;
   // Honor the pin only if it is still a combo target AND its provider is not
   // DURABLY down. Without the health gate a pin keeps routing a session to a
   // dead/credits-exhausted/throttled account forever (strategy bypassed, no
@@ -274,6 +281,7 @@ export async function tryPinnedModelDispatch(args: {
     let pinnedResult: Response | null = null;
     try {
       pinnedResult = await handleSingleModelWithTimeout(body, pinnedModel, {
+        ...pinnedTarget,
         modelPinned: true,
       } as SingleModelTarget);
     } catch (pinErr) {
